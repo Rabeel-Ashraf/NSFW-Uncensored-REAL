@@ -160,7 +160,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 ["Seductive anime woman lounging in a dimly lit bar, adult anime style, ultra-detail"],
                 ["Elegant vampire countess in gothic lingerie, candle-lit boudoir, adult anime aesthetic"],
                 ["Futuristic nightclub stage with a curvaceous android dancer, vibrant neon, adult anime"],
-                ["Dark fantasy warrior queen in revealing armor, dramatic spotlight, adult anime style"],
+                ["Moody mature anime scene of two lovers kissing under neon rain, sensual atmosphere"],
             ],
             inputs=[prompt],
         )
