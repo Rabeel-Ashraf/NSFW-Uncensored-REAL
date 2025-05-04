@@ -156,7 +156,6 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
 
         examples = gr.Examples(
             examples=[
-                ["아름답고 섹시한 여자가 속옷을 입고 유혹하는 포즈, 관능적, 4K"],
                 ["Her skirt rose a little higher with each gentle push, a soft blush of blush spreading across her cheeks as she felt the satisfying warmth of his breath on her cheek."],
                 ["a girl in a school uniform having her skirt pulled up by a boy, and then being fucked"],
                 ["Moody mature anime scene of two lovers fuck under neon rain, sensual atmosphere"],
