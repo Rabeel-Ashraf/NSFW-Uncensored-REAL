@@ -136,7 +136,7 @@ author_note = (
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     gr.Markdown(
         f"""
-        ## 🖌️ Stable Diffusion XL Playground  
+        ## 🖌️ NSFW TEST Playground  
         {author_note}
         """
     )
