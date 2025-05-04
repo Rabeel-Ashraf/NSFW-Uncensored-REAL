@@ -162,6 +162,19 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 ["Moody mature anime scene of two lovers kissing under neon rain, sensual atmosphere"],
                 ["The girl sits on the boy's lap by the window, his hands resting on her waist. She is unbuttoning his shirt, her expression focused and intense."],
                 ["A girl with long, black hair is sleeping on her desk in the classroom. Her skirt has ridden up, revealing her thighs, and a trail of drool escapes her slightly parted lips."],
+
+                ["In the dimly lit office, the tension between them was palpable as they shared a moment of intimacy by the window."],
+                ["The quiet of the boarding house was broken only by the soft whispers of two people sharing a secret moment in the hallway."],
+                ["As they drove through the city at night, the neon lights casting a colorful glow on their faces, they shared a tender moment."],
+                ["On the crowded subway, a discreet touch between two strangers turned into a spark of connection."],
+                ["In the seclusion of her car, parked under the stars, a couple found a moment of peace together."],
+                ["The soft rustle of clothes and the gentle whisper of a lover's breath in a cozy attic space."],
+                ["A stolen glance between coworkers turned into a lingering look, hinting at a deeper connection."],
+                ["As the train rumbled on, a young couple found a secluded spot to share a quiet kiss."],
+                ["In a quiet café, over steaming cups of coffee, two friends discovered a new level of intimacy in their conversation."],
+                ["Under the soft glow of a streetlamp, a couple strolled hand in hand, their steps in sync as they enjoyed the evening air."],
+
+                
             ],
             inputs=[prompt],
         )
