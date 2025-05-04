@@ -161,6 +161,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 ["a girl in a school uniform having her skirt pulled up by a boy, and then being fucked"],
                 ["Moody mature anime scene of two lovers fuck under neon rain, sensual atmosphere"],
                 ["Moody mature anime scene of two lovers kissing under neon rain, sensual atmosphere"],
+                ["The girl sits on the boy's lap by the window, his hands resting on her waist. She is unbuttoning his shirt, her expression focused and intense."],
             ],
             inputs=[prompt],
         )
