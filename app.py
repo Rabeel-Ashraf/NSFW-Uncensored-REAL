@@ -170,7 +170,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 label="Negative prompt",
                 max_lines=1,
                 placeholder="Enter a negative prompt",
-                value="nsfw, low quality, watermark, signature",
+                value="text, talk bubble, low quality, watermark, signature",
             )
 
             seed = gr.Slider(label="Seed", minimum=0, maximum=MAX_SEED, step=1, value=0)
