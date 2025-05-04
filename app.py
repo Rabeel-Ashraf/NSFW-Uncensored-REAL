@@ -162,6 +162,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 ["Moody mature anime scene of two lovers fuck under neon rain, sensual atmosphere"],
                 ["Moody mature anime scene of two lovers kissing under neon rain, sensual atmosphere"],
                 ["The girl sits on the boy's lap by the window, his hands resting on her waist. She is unbuttoning his shirt, her expression focused and intense."],
+                ["A girl with long, black hair is sleeping on her desk in the classroom. Her skirt has ridden up, revealing her thighs, and a trail of drool escapes her slightly parted lips."],
             ],
             inputs=[prompt],
         )
