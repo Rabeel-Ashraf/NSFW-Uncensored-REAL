@@ -156,10 +156,10 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
 
         examples = gr.Examples(
             examples=[
-                ["성인용 애니메 캐릭터가 검은 고양이와 함께 달빛 아래에 서있는 장면, 관능적, 4K"],
+                ["아름답고 섹시한 여자가 속옷을 입고 유혹하는 포즈즈, 관능적, 4K"],
                 ["Seductive anime woman lounging in a dimly lit bar, adult anime style, ultra-detail"],
                 ["Elegant vampire countess in gothic lingerie, candle-lit boudoir, adult anime aesthetic"],
-                ["Futuristic nightclub stage with a curvaceous android dancer, vibrant neon, adult anime"],
+                ["Moody mature anime scene of two lovers fuck under neon rain, sensual atmosphere"],
                 ["Moody mature anime scene of two lovers kissing under neon rain, sensual atmosphere"],
             ],
             inputs=[prompt],
