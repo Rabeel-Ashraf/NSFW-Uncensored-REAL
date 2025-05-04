@@ -109,9 +109,9 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             examples=[
                 ["Seductive anime woman lounging in a dimly lit bar, adult anime style, ultra‑detail"],
                 ["Moody mature anime scene of two lovers kissing under neon rain, sensual atmosphere"],
-                ["Elegant vampire countess in gothic lingerie, candle‑lit boudoir, adult anime aesthetic"],
-                ["Futuristic nightclub stage with a curvaceous android dancer, vibrant neon, adult anime"],
-                ["Dark fantasy warrior queen in revealing armor, dramatic spotlight, adult anime style"],
+                ["기모노를 입은 일본 여자를 남자가 뒤에서 강간한다 , candle‑lit boudoir, adult anime aesthetic"],
+                ["속옷만 입은 남녀가 격정적인 키스를 하고있다, vibrant neon, adult anime"],
+                ["아름다운 러시아 여자가 섹시한 속옷을 입고 묘한 포즈로 침대에 앉아있다, dramatic spotlight, adult anime style"],
             ],
             inputs=[prompt],
         )
