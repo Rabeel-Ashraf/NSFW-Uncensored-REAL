@@ -74,19 +74,19 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
         error_img = Image.new("RGB", (width, height), color=(0, 0, 0))
         return error_img
 
-# Custom styling
+# Custom styling – bright pastel theme
 css = """
-body {background: #0f0f0f; color: #fafafa; font-family: 'Noto Sans', sans-serif;}
+body {background: #f2f1f7; color: #222; font-family: 'Noto Sans', sans-serif;}
 #col-container {margin: 0 auto; max-width: 640px;}
-.gr-button {background: #2563eb; color: #ffffff; border-radius: 8px;}
-#prompt-box textarea {font-size: 1.1rem; height: 3rem;}
+.gr-button {background: #7fbdf6; color: #ffffff; border-radius: 8px;}
+#prompt-box textarea {font-size: 1.1rem; height: 3rem; background: #ffffff; color: #222;}
 """
 
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     gr.Markdown(
         """
         ## 🖌️ Stable Diffusion XL Playground  
-        Generate high quality illustrations with a single prompt.  
+        Generate high‑quality illustrations with a single prompt.  
         **Tip:** Write in Korean or English. Korean will be translated automatically.
         """
     )
@@ -104,13 +104,14 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
 
         result = gr.Image(label="", show_label=False)
 
+        # Adult anime‑style example prompts
         examples = gr.Examples(
             examples=[
-                ["어두운 재즈 바에서 담배 연기를 내뿜는 미스터리한 팜파탈, 성인용 애니메이션 스타일"],
-                ["노출이 강조된 드레스를 입은 고딕 뱀파이어 여왕, 드라마틱 조명, 성인 애니 아트"],
-                ["은은한 조명의 온천에서 두 연인이 마주 서 있는 관능적 장면, 성인용 애니메이션"],
-                ["네온이 빛나는 사이버펑크 클럽 무대에서 도발적인 의상을 입은 댄서, 성인 애니 스타일"],
-                ["달빛 아래 요염한 마법사가 주문을 외우는 판타지 장면, 성인용 애니 일러스트"],
+                ["Seductive anime woman lounging in a dimly lit bar, adult anime style, ultra‑detail"],
+                ["Moody mature anime scene of two lovers kissing under neon rain, sensual atmosphere"],
+                ["Elegant vampire countess in gothic lingerie, candle‑lit boudoir, adult anime aesthetic"],
+                ["Futuristic nightclub stage with a curvaceous android dancer, vibrant neon, adult anime"],
+                ["Dark fantasy warrior queen in revealing armor, dramatic spotlight, adult anime style"],
             ],
             inputs=[prompt],
         )
