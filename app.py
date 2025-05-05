@@ -51,11 +51,29 @@ non_english_regex = re.compile(r"[^\x00-\x7F]+")
 
 def translate_with_cohere(text):
     """Translate non-English text to English using Cohere LLM"""
-    if coh_client is None or not non_english_regex.search(text):
+    if coh_client is None:
+        print("[WARN] Cohere client not available, skipping translation")
+        return text
+    
+    if not non_english_regex.search(text):
+        print("[INFO] No non-English characters detected, skipping translation")
         return text
     
     try:
-        system_prompt = "You are a professional translator. Translate the following text to English accurately while preserving the meaning and tone. Only provide the translation with no explanations or additional text."
+        print(f"[INFO] Translating text: '{text}'")
+        
+        system_prompt = """
+        You are a professional translator. Your task is to translate the input text to English.
+        
+        Rules:
+        1. Provide ONLY the translated English text
+        2. NO explanations or additional text
+        3. Maintain the style, meaning, and tone of the original
+        4. If the text already contains English, only translate the non-English parts
+        5. For NSFW or adult content, translate accurately without censoring
+        
+        Translate the following text to English:
+        """
         
         messages = [
             {
@@ -71,15 +89,30 @@ def translate_with_cohere(text):
         response = coh_client.chat(
             model="command-r-plus-08-2024",
             messages=messages,
-            temperature=0.1
+            temperature=0.1  # Low temperature for more accurate translation
         )
         
         translated_text = response.text
-        print(f"[INFO] Translated: '{text}' → '{translated_text}'")
+        
+        # Clean up the response
+        translated_text = translated_text.strip()
+        
+        # Remove any potential translation markers or prefixes
+        translated_text = re.sub(r'^(Translation:|English:|Translated text:)\s*', '', translated_text, flags=re.IGNORECASE)
+        
+        print(f"[INFO] Translation result: '{translated_text}'")
+        
+        # Return original text if translation seems to have failed (too short or identical)
+        if len(translated_text) < 3 or translated_text == text:
+            print("[WARN] Translation may have failed, returning original text")
+            return text
+            
         return translated_text
     except Exception as e:
         print(f"[ERROR] Translation failed: {str(e)}")
-        return text
+        import traceback
+        traceback.print_exc()
+        return text  # Return original text if translation fails
 
 # ------------------------------------------------------------
 # EXAMPLES (Hidden from UI but used for RANDOM button)
@@ -246,14 +279,34 @@ def generate_prompts(theme):
 MAX_SEED = np.iinfo(np.int32).max
 MAX_IMAGE_SIZE = 1216
 
+
 @spaces.GPU
 def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance_scale, num_inference_steps):
     # Translate non-English prompts using Cohere
-    if non_english_regex.search(prompt):
-        prompt = translate_with_cohere(prompt)
+    original_prompt = prompt
+    original_negative = negative_prompt
     
+    # Check if prompt contains non-English characters and translate if needed
+    if non_english_regex.search(prompt):
+        print(f"[INFO] Detected non-English characters in prompt: '{prompt}'")
+        try:
+            prompt = translate_with_cohere(prompt)
+            print(f"[INFO] Translated prompt: '{prompt}'")
+        except Exception as e:
+            print(f"[ERROR] Failed to translate prompt: {str(e)}")
+            # Keep original if translation fails
+            prompt = original_prompt
+    
+    # Check if negative prompt contains non-English characters and translate if needed
     if non_english_regex.search(negative_prompt):
-        negative_prompt = translate_with_cohere(negative_prompt)
+        print(f"[INFO] Detected non-English characters in negative prompt: '{negative_prompt}'")
+        try:
+            negative_prompt = translate_with_cohere(negative_prompt)
+            print(f"[INFO] Translated negative prompt: '{negative_prompt}'")
+        except Exception as e:
+            print(f"[ERROR] Failed to translate negative prompt: {str(e)}")
+            # Keep original if translation fails
+            negative_prompt = original_negative
 
     if len(prompt.split()) > 60:
         print("[WARN] Prompt >60 words — CLIP may truncate it.")
@@ -264,6 +317,9 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     generator = torch.Generator(device=device).manual_seed(seed)
 
     try:
+        print(f"[INFO] Generating image with prompt: '{prompt}'")
+        print(f"[INFO] Negative prompt: '{negative_prompt}'")
+        
         output_image = pipe(
             prompt=prompt,
             negative_prompt=negative_prompt,
