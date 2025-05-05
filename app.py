@@ -169,31 +169,60 @@ def generate_prompts(theme):
             temperature=0.8
         )
         
-        # Extract response content
+        # Extract response content - Cohere API returns text in response.text
         if hasattr(response, 'text'):
             content = response.text
-        else:
-            # Extract from response object if direct text attribute not available
-            content = ""
-            if hasattr(response, 'message') and hasattr(response.message, 'content'):
+        elif hasattr(response, 'message') and hasattr(response.message, 'content'):
+            # If response structure has message.content
+            if isinstance(response.message.content, list):
+                # If content is a list of content blocks
+                text_blocks = [block.get('text', '') for block in response.message.content 
+                              if isinstance(block, dict) and block.get('type') == 'text']
+                content = ' '.join(text_blocks)
+            else:
+                # If content is a string
                 content = response.message.content
-            elif hasattr(response, 'content'):
-                content = response.content
+        else:
+            # Try to get anything we can from the response
+            print(f"[DEBUG] Unexpected response format: {type(response)}")
+            print(f"[DEBUG] Response attributes: {dir(response)}")
+            # Try a common pattern in the Cohere API
+            if hasattr(response, 'generations') and len(response.generations) > 0:
+                content = response.generations[0].text
+            else:
+                # Last resort: convert the whole response to string
+                content = str(response)
         
-        # Extract the first prompt (we only need one for the demo)
-        prompts = content.strip().split('\n')
+        print(f"[DEBUG] Extracted content type: {type(content)}")
+        print(f"[DEBUG] Content preview: {content[:100]}...")
         
-        # Find the first valid prompt (numbered or not)
-        for prompt in prompts:
-            # Remove any numbering (1., 2., etc.)
-            clean_prompt = re.sub(r'^\d+[\.\)\s]+', '', prompt.strip())
-            if clean_prompt and len(clean_prompt) > 10:  # Minimum length check to ensure valid prompt
-                return clean_prompt
+        # Process the content as string
+        if isinstance(content, str):
+            # Extract the first prompt (we only need one for the demo)
+            prompts = content.strip().split('\n')
+            
+            # Find the first valid prompt (numbered or not)
+            for prompt in prompts:
+                # Remove any numbering (1., 2., etc.)
+                clean_prompt = re.sub(r'^\d+[\.\)\s]+', '', prompt.strip())
+                if clean_prompt and len(clean_prompt) > 10:  # Minimum length check to ensure valid prompt
+                    return clean_prompt
+        elif isinstance(content, list):
+            # If content is a list, try to join it or find the first valid element
+            for item in content:
+                if isinstance(item, str) and len(item.strip()) > 10:
+                    return item.strip()
+            # If no valid string found, join everything
+            joined = ' '.join([str(item) for item in content])
+            if len(joined.strip()) > 10:
+                return joined.strip()
         
         return "Failed to generate a valid prompt. Please try again."
         
     except Exception as e:
         print(f"[ERROR] Prompt generation failed: {str(e)}")
+        import traceback
+        traceback.print_exc()  # Print full stack trace for debugging
         return f"Error generating prompt: {str(e)}"
 
 # ------------------------------------------------------------
