@@ -171,79 +171,47 @@ def generate_prompts(theme):
             temperature=0.8
         )
         
-        # Debug: Print the raw response structure
-        print(f"[DEBUG] Response type: {type(response)}")
-        print(f"[DEBUG] Response attributes: {dir(response)}")
+        # Extract content from response
+        content = response.text if hasattr(response, 'text') else str(response)
         
-        # Extract text directly from the response object
-        try:
-            # This is the most common pattern for Cohere API
-            content = response.text
-            print(f"[DEBUG] Content from response.text: {content[:100]}...")
-        except AttributeError:
-            print("[DEBUG] response.text not available, trying alternative paths")
-            content = None
-            
-            # Try other common attribute paths
-            if hasattr(response, 'message'):
-                print(f"[DEBUG] message attributes: {dir(response.message)}")
-                if hasattr(response.message, 'content'):
-                    content = response.message.content
-                    print(f"[DEBUG] Content from message.content: {str(content)[:100]}...")
-            
-            if not content and hasattr(response, 'generations') and response.generations:
-                content = response.generations[0].text
-                print(f"[DEBUG] Content from generations[0].text: {content[:100]}...")
-            
-            if not content:
-                # Last resort: stringify the whole response
-                content = str(response)
-                print(f"[DEBUG] Content from str(response): {content[:100]}...")
+        # Clean up the raw response by removing any "type='text' text=" prefixes
+        content = re.sub(r"type='text'\s+text=", "", content)
+        content = re.sub(r'^\s*"|"\s*$', '', content)  # Remove surrounding quotes if present
         
-        # Process the content, handling different types
-        if content is None:
-            return "Failed to extract content from API response."
-            
-        if isinstance(content, str):
-            # Extract the first prompt (we only need one for the demo)
-            prompts = content.strip().split('\n')
-            
-            # Find the first valid prompt (numbered or not)
-            for prompt in prompts:
-                # Remove any numbering (1., 2., etc.)
-                clean_prompt = re.sub(r'^\d+[\.\)\s]+', '', prompt.strip())
-                if clean_prompt and len(clean_prompt) > 10:  # Minimum length check to ensure valid prompt
-                    return clean_prompt
-                    
-            # If we couldn't find a valid numbered prompt, just return the first substantial line
-            for prompt in prompts:
-                if len(prompt.strip()) > 10:
-                    return prompt.strip()
-                    
-            # If still nothing, return the whole content if it's substantial
-            if len(content.strip()) > 10:
-                return content.strip()
-        elif isinstance(content, list):
-            # If content is a list (of dictionaries or strings)
-            for item in content:
-                if isinstance(item, dict) and 'text' in item:
-                    text = item['text']
-                    if len(text.strip()) > 10:
-                        return text.strip()
-                elif isinstance(item, str) and len(item.strip()) > 10:
-                    return item.strip()
-            
-            # Join all items as a fallback
-            joined = ' '.join([str(item) for item in content])
-            if len(joined.strip()) > 10:
-                return joined.strip()
+        # Split by numbered prompts and extract just the first one
+        prompts = re.split(r'\n\d+\.', content)
+        if len(prompts) > 1:
+            # If we got numbered prompts, use the first real prompt (index 1, since index 0 is before the first number)
+            first_prompt = prompts[1].strip()
+        else:
+            # If no numbered prompts were found, split by newlines
+            lines = content.split('\n')
+            # Find the first line that starts with a number followed by period/space
+            for line in lines:
+                match = re.match(r'^\d+[\.\)\s]+(.+)$', line)
+                if match:
+                    first_prompt = match.group(1).strip()
+                    break
+            else:
+                # If still no match, just use the first non-empty line
+                for line in lines:
+                    if line.strip():
+                        first_prompt = line.strip()
+                        break
+                else:
+                    first_prompt = content.strip()
         
-        return "Failed to generate a valid prompt. Please try again with different keywords."
+        # Clean up any remaining formatting issues
+        first_prompt = first_prompt.replace('\\n', ' ')  # Replace newline chars with spaces
+        first_prompt = re.sub(r'\s+', ' ', first_prompt)  # Replace multiple spaces with a single space
+        
+        # Return only the first prompt, ensuring it's clean
+        return first_prompt if len(first_prompt) > 10 else "Failed to generate a valid prompt"
         
     except Exception as e:
         print(f"[ERROR] Prompt generation failed: {str(e)}")
         import traceback
-        traceback.print_exc()  # Print full stack trace for debugging
+        traceback.print_exc()
         return f"Error generating prompt: {str(e)}"
 
 # ------------------------------------------------------------
