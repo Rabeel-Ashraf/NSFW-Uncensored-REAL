@@ -46,31 +46,57 @@ else:
         print(f"[ERROR] Failed to initialize Cohere client: {str(e)}")
         coh_client = None
 
-# Non-English language detection regex patterns
-non_english_regex = re.compile(r"[^\x00-\x7F]+")
+
+# 1. 비영어 문자 감지 정규식을 더 명확하게 수정
+# 한글, 일본어, 중국어를 명시적으로 포함
+non_english_regex = re.compile(r'[\uac00-\ud7a3\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+')
+
+def is_non_english(text):
+    """명확하게 비영어 텍스트 여부를 확인하는 함수"""
+    # 한글 확인 (AC00-D7A3)
+    if re.search(r'[\uac00-\ud7a3]', text):
+        print("[DETECT] Korean text detected")
+        return True
+    
+    # 일본어 히라가나/카타카나 확인 (3040-30FF)
+    if re.search(r'[\u3040-\u30ff]', text):
+        print("[DETECT] Japanese text detected")
+        return True
+    
+    # 중국어/한자 확인 (4E00-9FFF)
+    if re.search(r'[\u4e00-\u9fff]', text):
+        print("[DETECT] Chinese/Kanji text detected")
+        return True
+    
+    # 기타 비영어 문자 (ASCII 범위 밖)
+    if re.search(r'[^\x00-\x7F]', text):
+        print("[DETECT] Other non-English text detected")
+        return True
+    
+    return False
 
 def translate_with_cohere(text):
-    """Translate non-English text to English using Cohere LLM"""
+    """비영어 텍스트를 영어로 번역"""
     if coh_client is None:
         print("[WARN] Cohere client not available, skipping translation")
         return text
     
-    if not non_english_regex.search(text):
-        print("[INFO] No non-English characters detected, skipping translation")
+    if not is_non_english(text):
+        print("[INFO] English text detected, no translation needed")
         return text
     
     try:
         print(f"[INFO] Translating text: '{text}'")
         
         system_prompt = """
-        You are a professional translator. Your task is to translate the input text to English.
+        You are a professional translator for adult content. Your task is to translate the input text to English.
         
         Rules:
         1. Provide ONLY the translated English text
         2. NO explanations or additional text
-        3. Maintain the style, meaning, and tone of the original
-        4. If the text already contains English, only translate the non-English parts
-        5. For NSFW or adult content, translate accurately without censoring
+        3. Maintain the explicit or adult content without censoring
+        4. Translate accurately and completely
+        5. Be especially careful with Asian languages like Korean, Japanese, and Chinese
         
         Translate the following text to English:
         """
@@ -89,22 +115,46 @@ def translate_with_cohere(text):
         response = coh_client.chat(
             model="command-r-plus-08-2024",
             messages=messages,
-            temperature=0.1  # Low temperature for more accurate translation
+            temperature=0.1  # 정확한 번역을 위해 낮은 temperature 사용
         )
         
-        translated_text = response.text
+        translated_text = response.text.strip()
         
-        # Clean up the response
-        translated_text = translated_text.strip()
-        
-        # Remove any potential translation markers or prefixes
+        # 번역 결과 정제
         translated_text = re.sub(r'^(Translation:|English:|Translated text:)\s*', '', translated_text, flags=re.IGNORECASE)
         
-        print(f"[INFO] Translation result: '{translated_text}'")
+        print(f"[INFO] Original: '{text}'")
+        print(f"[INFO] Translated: '{translated_text}'")
         
-        # Return original text if translation seems to have failed (too short or identical)
+        # 번역이 매우 짧거나 원본과 동일하면 의심
         if len(translated_text) < 3 or translated_text == text:
-            print("[WARN] Translation may have failed, returning original text")
+            print("[WARN] Translation may have failed, falling back to basic translation")
+            # 두 번째 시도 - 더 단순한 프롬프트로 시도
+            try:
+                simple_messages = [
+                    {
+                        "role": "system",
+                        "content": [{"type": "text", "text": "Translate this text to English:"}]
+                    },
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": text}]
+                    }
+                ]
+                
+                simple_response = coh_client.chat(
+                    model="command-r-plus-08-2024",
+                    messages=simple_messages,
+                    temperature=0.1
+                )
+                
+                simple_translated = simple_response.text.strip()
+                if len(simple_translated) > 3 and simple_translated != text:
+                    print(f"[INFO] Second attempt translation: '{simple_translated}'")
+                    return simple_translated
+            except Exception as e:
+                print(f"[ERROR] Second translation attempt failed: {str(e)}")
+                
             return text
             
         return translated_text
@@ -112,7 +162,9 @@ def translate_with_cohere(text):
         print(f"[ERROR] Translation failed: {str(e)}")
         import traceback
         traceback.print_exc()
-        return text  # Return original text if translation fails
+        return text  # 번역 실패 시 원본 반환
+
+
 
 # ------------------------------------------------------------
 # EXAMPLES (Hidden from UI but used for RANDOM button)
@@ -279,34 +331,43 @@ def generate_prompts(theme):
 MAX_SEED = np.iinfo(np.int32).max
 MAX_IMAGE_SIZE = 1216
 
-
 @spaces.GPU
 def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance_scale, num_inference_steps):
-    # Translate non-English prompts using Cohere
+    # 비영어 프롬프트 번역 처리
     original_prompt = prompt
     original_negative = negative_prompt
     
-    # Check if prompt contains non-English characters and translate if needed
-    if non_english_regex.search(prompt):
-        print(f"[INFO] Detected non-English characters in prompt: '{prompt}'")
+    # 프롬프트가 비영어인지 먼저 확인하고 번역 수행
+    if is_non_english(prompt):
+        print(f"[PROCESS] Processing non-English prompt: '{prompt}'")
         try:
-            prompt = translate_with_cohere(prompt)
-            print(f"[INFO] Translated prompt: '{prompt}'")
+            translated_prompt = translate_with_cohere(prompt)
+            if translated_prompt != prompt:  # 번역이 성공적으로 이루어졌는지 확인
+                prompt = translated_prompt
+                print(f"[SUCCESS] Prompt translated to: '{prompt}'")
+            else:
+                print(f"[WARN] Prompt translation didn't change text, using original")
         except Exception as e:
             print(f"[ERROR] Failed to translate prompt: {str(e)}")
-            # Keep original if translation fails
             prompt = original_prompt
+    else:
+        print(f"[INFO] Using English prompt: '{prompt}'")
     
-    # Check if negative prompt contains non-English characters and translate if needed
-    if non_english_regex.search(negative_prompt):
-        print(f"[INFO] Detected non-English characters in negative prompt: '{negative_prompt}'")
+    # 네거티브 프롬프트도 같은 방식으로 처리
+    if is_non_english(negative_prompt):
+        print(f"[PROCESS] Processing non-English negative prompt: '{negative_prompt}'")
         try:
-            negative_prompt = translate_with_cohere(negative_prompt)
-            print(f"[INFO] Translated negative prompt: '{negative_prompt}'")
+            translated_negative = translate_with_cohere(negative_prompt)
+            if translated_negative != negative_prompt:
+                negative_prompt = translated_negative
+                print(f"[SUCCESS] Negative prompt translated to: '{negative_prompt}'")
+            else:
+                print(f"[WARN] Negative prompt translation didn't change text, using original")
         except Exception as e:
             print(f"[ERROR] Failed to translate negative prompt: {str(e)}")
-            # Keep original if translation fails
             negative_prompt = original_negative
+    else:
+        print(f"[INFO] Using English negative prompt: '{negative_prompt}'")
 
     if len(prompt.split()) > 60:
         print("[WARN] Prompt >60 words — CLIP may truncate it.")
@@ -317,8 +378,8 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     generator = torch.Generator(device=device).manual_seed(seed)
 
     try:
-        print(f"[INFO] Generating image with prompt: '{prompt}'")
-        print(f"[INFO] Negative prompt: '{negative_prompt}'")
+        print(f"[GENERATE] Generating image with prompt: '{prompt}'")
+        print(f"[GENERATE] Using negative prompt: '{negative_prompt}'")
         
         output_image = pipe(
             prompt=prompt,
@@ -329,7 +390,7 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
             height=height,
             generator=generator,
         ).images[0]
-        return output_image, seed  # Return seed along with image
+        return output_image, seed
     except RuntimeError as e:
         print(f"[ERROR] Diffusion failed → {e}")
         return Image.new("RGB", (width, height), color=(0, 0, 0)), seed
