@@ -333,41 +333,76 @@ MAX_IMAGE_SIZE = 1216
 
 @spaces.GPU
 def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance_scale, num_inference_steps):
-    # 비영어 프롬프트 번역 처리
-    original_prompt = prompt
-    original_negative = negative_prompt
+    """
+    중요: 프롬프트 텍스트에 한글이나 다른 비영어 문자가 있으면 반드시 영어로 번역해야 합니다.
+    """
+    print(f"[DEBUG] Original prompt received: '{prompt}'")
+    print(f"[DEBUG] Original negative prompt received: '{negative_prompt}'")
     
-    # 프롬프트가 비영어인지 먼저 확인하고 번역 수행
-    if is_non_english(prompt):
-        print(f"[PROCESS] Processing non-English prompt: '{prompt}'")
-        try:
-            translated_prompt = translate_with_cohere(prompt)
-            if translated_prompt != prompt:  # 번역이 성공적으로 이루어졌는지 확인
+    # 한글/비영어 감지 및 번역 (prompt)
+    has_korean = bool(re.search(r'[\uac00-\ud7a3]', prompt))
+    has_non_english = bool(re.search(r'[^\x00-\x7F]', prompt))
+    
+    if has_korean or has_non_english:
+        print(f"[ALERT] 비영어 프롬프트 감지됨: '{prompt}'")
+        
+        # Cohere를 사용하여 직접 번역
+        if coh_client:
+            try:
+                # 번역용 시스템 프롬프트
+                trans_system = "You are a translator. Translate the following text to English accurately. Only provide the translation, no comments or explanations."
+                
+                # 번역 요청
+                trans_response = coh_client.chat(
+                    model="command-r-plus-08-2024",
+                    messages=[
+                        {"role": "system", "content": [{"type": "text", "text": trans_system}]},
+                        {"role": "user", "content": [{"type": "text", "text": prompt}]}
+                    ],
+                    temperature=0.1
+                )
+                
+                # 번역 결과 추출
+                translated_prompt = trans_response.text.strip()
+                print(f"[SUCCESS] 번역됨: '{prompt}' -> '{translated_prompt}'")
                 prompt = translated_prompt
-                print(f"[SUCCESS] Prompt translated to: '{prompt}'")
-            else:
-                print(f"[WARN] Prompt translation didn't change text, using original")
-        except Exception as e:
-            print(f"[ERROR] Failed to translate prompt: {str(e)}")
-            prompt = original_prompt
-    else:
-        print(f"[INFO] Using English prompt: '{prompt}'")
+            except Exception as e:
+                print(f"[ERROR] 프롬프트 번역 실패: {str(e)}")
+                # 번역 실패 시 원본 유지
     
-    # 네거티브 프롬프트도 같은 방식으로 처리
-    if is_non_english(negative_prompt):
-        print(f"[PROCESS] Processing non-English negative prompt: '{negative_prompt}'")
-        try:
-            translated_negative = translate_with_cohere(negative_prompt)
-            if translated_negative != negative_prompt:
+    # 한글/비영어 감지 및 번역 (negative_prompt)
+    has_korean = bool(re.search(r'[\uac00-\ud7a3]', negative_prompt))
+    has_non_english = bool(re.search(r'[^\x00-\x7F]', negative_prompt))
+    
+    if has_korean or has_non_english:
+        print(f"[ALERT] 비영어 네거티브 프롬프트 감지됨: '{negative_prompt}'")
+        
+        # Cohere를 사용하여 직접 번역
+        if coh_client:
+            try:
+                # 번역용 시스템 프롬프트
+                trans_system = "You are a translator. Translate the following text to English accurately. Only provide the translation, no comments or explanations."
+                
+                # 번역 요청
+                trans_response = coh_client.chat(
+                    model="command-r-plus-08-2024",
+                    messages=[
+                        {"role": "system", "content": [{"type": "text", "text": trans_system}]},
+                        {"role": "user", "content": [{"type": "text", "text": negative_prompt}]}
+                    ],
+                    temperature=0.1
+                )
+                
+                # 번역 결과 추출
+                translated_negative = trans_response.text.strip()
+                print(f"[SUCCESS] 네거티브 번역됨: '{negative_prompt}' -> '{translated_negative}'")
                 negative_prompt = translated_negative
-                print(f"[SUCCESS] Negative prompt translated to: '{negative_prompt}'")
-            else:
-                print(f"[WARN] Negative prompt translation didn't change text, using original")
-        except Exception as e:
-            print(f"[ERROR] Failed to translate negative prompt: {str(e)}")
-            negative_prompt = original_negative
-    else:
-        print(f"[INFO] Using English negative prompt: '{negative_prompt}'")
+            except Exception as e:
+                print(f"[ERROR] 네거티브 프롬프트 번역 실패: {str(e)}")
+                # 번역 실패 시 원본 유지
+    
+    print(f"[INFO] 최종 사용될 프롬프트: '{prompt}'")
+    print(f"[INFO] 최종 사용될 네거티브 프롬프트: '{negative_prompt}'")
 
     if len(prompt.split()) > 60:
         print("[WARN] Prompt >60 words — CLIP may truncate it.")
@@ -378,9 +413,6 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     generator = torch.Generator(device=device).manual_seed(seed)
 
     try:
-        print(f"[GENERATE] Generating image with prompt: '{prompt}'")
-        print(f"[GENERATE] Using negative prompt: '{negative_prompt}'")
-        
         output_image = pipe(
             prompt=prompt,
             negative_prompt=negative_prompt,
