@@ -362,12 +362,71 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
                     temperature=0.1
                 )
                 
-                # 번역 결과 추출
-                translated_prompt = trans_response.text.strip()
-                print(f"[SUCCESS] 번역됨: '{prompt}' -> '{translated_prompt}'")
-                prompt = translated_prompt
+                # 응답 처리 - 다양한 속성 접근 방법 시도
+                translated_prompt = None
+                
+                # 방법 1: response.text
+                try:
+                    if hasattr(trans_response, 'text'):
+                        translated_prompt = trans_response.text
+                        print("[DEBUG] 방법 1 (text 속성) 성공")
+                except:
+                    pass
+                
+                # 방법 2: response.response
+                if translated_prompt is None:
+                    try:
+                        if hasattr(trans_response, 'response'):
+                            translated_prompt = trans_response.response
+                            print("[DEBUG] 방법 2 (response 속성) 성공")
+                    except:
+                        pass
+                
+                # 방법 3: response dictionary access
+                if translated_prompt is None:
+                    try:
+                        # 응답이 dictionary인 경우
+                        if isinstance(trans_response, dict) and 'text' in trans_response:
+                            translated_prompt = trans_response['text']
+                            print("[DEBUG] 방법 3 (dictionary access) 성공")
+                    except:
+                        pass
+                
+                # 방법 4: 문자열 변환 후 파싱
+                if translated_prompt is None:
+                    try:
+                        response_str = str(trans_response)
+                        print(f"[DEBUG] Response structure: {response_str[:200]}...")
+                        
+                        # text= 패턴 찾기
+                        match = re.search(r"text=['\"](.*?)['\"]", response_str)
+                        if match:
+                            translated_prompt = match.group(1)
+                            print("[DEBUG] 방법 4 (정규식 파싱) 성공")
+                        
+                        # content 패턴 찾기
+                        if not translated_prompt and 'content=' in response_str:
+                            match = re.search(r"content=['\"](.*?)['\"]", response_str)
+                            if match:
+                                translated_prompt = match.group(1)
+                                print("[DEBUG] 방법 4.1 (content 정규식) 성공")
+                    except Exception as parse_err:
+                        print(f"[DEBUG] 정규식 파싱 오류: {parse_err}")
+                
+                # 최종 결과 확인
+                if translated_prompt:
+                    translated_prompt = translated_prompt.strip()
+                    print(f"[SUCCESS] 번역됨: '{prompt}' -> '{translated_prompt}'")
+                    prompt = translated_prompt
+                else:
+                    # 마지막 수단: 전체 응답 구조 로깅
+                    print(f"[DEBUG] Full response type: {type(trans_response)}")
+                    print(f"[DEBUG] Full response dir: {dir(trans_response)}")
+                    print(f"[DEBUG] Could not extract translation, keeping original prompt")
             except Exception as e:
                 print(f"[ERROR] 프롬프트 번역 실패: {str(e)}")
+                import traceback
+                traceback.print_exc()
                 # 번역 실패 시 원본 유지
     
     # 한글/비영어 감지 및 번역 (negative_prompt)
@@ -377,13 +436,11 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     if has_korean or has_non_english:
         print(f"[ALERT] 비영어 네거티브 프롬프트 감지됨: '{negative_prompt}'")
         
-        # Cohere를 사용하여 직접 번역
+        # Cohere를 사용하여 직접 번역 (위와 동일한 방식으로)
         if coh_client:
             try:
-                # 번역용 시스템 프롬프트
                 trans_system = "You are a translator. Translate the following text to English accurately. Only provide the translation, no comments or explanations."
                 
-                # 번역 요청
                 trans_response = coh_client.chat(
                     model="command-r-plus-08-2024",
                     messages=[
@@ -393,13 +450,35 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
                     temperature=0.1
                 )
                 
-                # 번역 결과 추출
-                translated_negative = trans_response.text.strip()
-                print(f"[SUCCESS] 네거티브 번역됨: '{negative_prompt}' -> '{translated_negative}'")
-                negative_prompt = translated_negative
+                # 다양한 방법으로 응답 처리 (프롬프트 처리와 동일)
+                translated_negative = None
+                
+                # 각종 접근 방법 (동일한 로직 적용)
+                try:
+                    if hasattr(trans_response, 'text'):
+                        translated_negative = trans_response.text
+                    elif hasattr(trans_response, 'response'):
+                        translated_negative = trans_response.response
+                    elif isinstance(trans_response, dict) and 'text' in trans_response:
+                        translated_negative = trans_response['text']
+                    else:
+                        response_str = str(trans_response)
+                        match = re.search(r"text=['\"](.*?)['\"]", response_str)
+                        if match:
+                            translated_negative = match.group(1)
+                        elif 'content=' in response_str:
+                            match = re.search(r"content=['\"](.*?)['\"]", response_str)
+                            if match:
+                                translated_negative = match.group(1)
+                except Exception as parse_err:
+                    print(f"[DEBUG] 네거티브 파싱 오류: {parse_err}")
+                
+                if translated_negative:
+                    translated_negative = translated_negative.strip()
+                    print(f"[SUCCESS] 네거티브 번역됨: '{negative_prompt}' -> '{translated_negative}'")
+                    negative_prompt = translated_negative
             except Exception as e:
                 print(f"[ERROR] 네거티브 프롬프트 번역 실패: {str(e)}")
-                # 번역 실패 시 원본 유지
     
     print(f"[INFO] 최종 사용될 프롬프트: '{prompt}'")
     print(f"[INFO] 최종 사용될 네거티브 프롬프트: '{negative_prompt}'")
