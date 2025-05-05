@@ -19,7 +19,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 # STABLE DIFFUSION XL PIPELINE
 # ------------------------------------------------------------
 pipe = StableDiffusionXLPipeline.from_pretrained(
-    "votepurchase/waiNSFWIllustrious_v120",
+    "Heartsync/NSFW-Uncensored",
     torch_dtype=torch.float16,
     variant="fp16",
     use_safetensors=True,
