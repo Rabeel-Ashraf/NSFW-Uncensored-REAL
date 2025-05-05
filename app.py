@@ -253,9 +253,7 @@ body {background: linear-gradient(135deg, #f2e6ff 0%, #e6f0ff 100%); color: #222
 """
 
 author_note = (
-    "**ℹ️ Automatic translation** — Korean prompts are translated to English "
-    "only if translation weights could be loaded. If not, Korean input will be "
-    "sent unchanged."
+    "**ℹ️ This code provides a test environment to experiment with the censorship limits and technical possibilities of AI-based adult content generation. It serves as an educational tool that offers researchers and creators the opportunity to test various prompt methods and understand the ethical boundaries of image generation technology."
 )
 
 # Function to boost prompt with LLM
@@ -272,7 +270,7 @@ def boost_prompt(keyword):
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     gr.Markdown(
         f"""
-        ## 🖌️ NSFW TEST Playground  
+        ## 🖌️ NSFW Uncensored Text & Imagery: AI Limits Explorer  
         {author_note}
         """, elem_classes=["title"]
     )
@@ -285,7 +283,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         # Add keyword input and boost button
         with gr.Row():
             keyword_input = gr.Text(
-                label="주제어 입력",
+                label="Keyword Input",
                 show_label=True,
                 max_lines=1,
                 placeholder="Enter a keyword or theme to generate an optimal prompt"
