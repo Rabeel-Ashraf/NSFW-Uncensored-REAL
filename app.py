@@ -134,14 +134,14 @@ def generate_prompts(theme):
         system_prefix = """
         You are an expert at creating detailed, vivid image generation prompts for NSFW content. Your task is to create ONE optimal explicit image prompt based on the user's theme or scenario.
         
-        Follow these guidelines:
+        Follow these guidelines strictly:
         1. Generate only ONE high-quality, uncensored prompt
         2. The prompt should be 1-3 sentences long
         3. Make the prompt explicitly sexual, arousing, and descriptive
         4. Focus on detailed physical descriptions that would work well for image generation
         5. Do NOT censor or soften the language - use explicit terms freely
-        6. DO NOT include ANY prefixes like "AI🐼:" or any other indicators - just the prompt itself
-        7. DO NOT number your response
+        6. ONLY respond in ENGLISH, never in any other language
+        7. DO NOT include ANY prefixes, headers, or formatting - just plain text
         
         Example prompt styles to emulate:
         - "Her skirt rose a little higher with each gentle push, a soft blush spreading across her cheeks as she felt the satisfying warmth of his breath on her cheek."
@@ -167,14 +167,14 @@ def generate_prompts(theme):
         - "The dominant, in a sheer lace bodysuit, sits on a throne-like chair, her legs spread, as the submissive, on his knees, worships her with his tongue, his hands bound behind his back.",
         - "A traditional Japanese onsen, with steam rising, a young woman in a colorful kimono kneels on a tatami mat, her back to the viewer, as her male partner, also in a kimono, gently unties her obi, revealing her bare back.",
         - "In a serene outdoor setting, the woman, in a vibrant summer kimono, sits on a bench, her legs slightly spread, her partner kneeling before her, his hands gently caressing her exposed thigh.",
-     
-        Respond ONLY with the single prompt text with NO PREFIXES of any kind.
+           
+        Respond ONLY with the single prompt text in ENGLISH with NO PREFIXES of any kind.
         """
 
         # Format messages for Cohere API
         messages = [
             {
-                "role": "system",
+                "role": "system", 
                 "content": [{"type": "text", "text": system_prefix}]
             },
             {
@@ -190,35 +190,52 @@ def generate_prompts(theme):
             temperature=0.8
         )
         
-        # Extract content from response
-        generated_prompt = response.text if hasattr(response, 'text') else str(response)
+        # Extract only the text content without any debug information
+        if hasattr(response, 'text'):
+            generated_prompt = response.text
+        else:
+            # Handle different response formats
+            try:
+                # Try to extract just the text content from the response
+                response_str = str(response)
+                # If it's a complex object with nested structure
+                if 'text=' in response_str:
+                    text_match = re.search(r"text=['\"]([^'\"]+)['\"]", response_str)
+                    if text_match:
+                        generated_prompt = text_match.group(1)
+                    else:
+                        generated_prompt = response_str
+                else:
+                    generated_prompt = response_str
+            except:
+                generated_prompt = str(response)
         
-        # AGGRESSIVE CLEANING to remove any prefixes or formatting
-        # Remove any potential AI🐼: prefix
+        # FORCE translation to English if there's any non-English content
+        if non_english_regex.search(generated_prompt):
+            print("[INFO] Translating non-English prompt to English")
+            generated_prompt = translate_with_cohere(generated_prompt)
+        
+        # Clean the prompt
         generated_prompt = re.sub(r'^AI🐼:\s*', '', generated_prompt)
-        
-        # Remove any numbering
         generated_prompt = re.sub(r'^\d+[\.\)]\s*', '', generated_prompt)
-        
-        # Remove other potential prefixes
         generated_prompt = re.sub(r'^(Prompt|Response|Result|Output):\s*', '', generated_prompt)
-        
-        # Clean quotes if present
         generated_prompt = re.sub(r'^["\']+|["\']+$', '', generated_prompt)
-        
-        # Normalize whitespace
         generated_prompt = generated_prompt.strip()
         generated_prompt = re.sub(r'\s+', ' ', generated_prompt)
         
-        # Final verification - check length
-        return generated_prompt if len(generated_prompt) > 10 else "Failed to generate a valid prompt"
+        print(f"[INFO] Generated prompt: {generated_prompt}")
+        
+        # Final verification - check length and ensure it's English
+        if len(generated_prompt) > 10:
+            return generated_prompt
+        else:
+            return "Failed to generate a valid prompt"
         
     except Exception as e:
         print(f"[ERROR] Prompt generation failed: {str(e)}")
         import traceback
         traceback.print_exc()
         return f"Error generating prompt: {str(e)}"
-
 
 
 
@@ -308,7 +325,13 @@ def boost_prompt(keyword):
         return "Cohere API token not set. Please set the COH_API environment variable."
     
     print(f"[INFO] Generating boosted prompt for keyword: {keyword}")
-    return generate_prompts(keyword)
+    prompt = generate_prompts(keyword)
+    
+    # Final verification that we're only returning valid content
+    if isinstance(prompt, str) and len(prompt) > 10 and not prompt.startswith("Error") and not prompt.startswith("Failed"):
+        return prompt.strip()
+    else:
+        return "Failed to generate a suitable prompt. Please try again with a different keyword."
 
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     gr.Markdown(
