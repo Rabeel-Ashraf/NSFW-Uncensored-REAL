@@ -32,43 +32,54 @@ for sub in (pipe.text_encoder, pipe.text_encoder_2, pipe.vae, pipe.unet):
     sub.to(torch.float16)
 
 # ------------------------------------------------------------
-# LIGHTWEIGHT KOR→ENG TRANSLATOR (CPU-ONLY)
+# INITIALIZE COHERE CLIENT FOR TRANSLATIONS AND PROMPT GENERATION
 # ------------------------------------------------------------
-translator = None  # default stub → "no translator"
-try:
-    # First try the 60 MB Marian model.
-    translator = transformers_pipeline(
-        "translation",
-        model="Helsinki-NLP/opus-mt-ko-en",
-        device=-1,  # force CPU so CUDA never initialises in the main proc
-    )
-except Exception as marian_err:
-    print("[WARN] MarianMT load failed →", marian_err)
-    # Second chance: use compact multilingual SMaLL-100 (≈35 MB).
+coh_api_key = os.getenv("COH_API")
+if not coh_api_key:
+    print("[WARNING] COH_API environment variable not found. LLM features will not work.")
+    coh_client = None
+else:
     try:
-        translator = transformers_pipeline(
-            "translation",
-            model="alirezamsh/small100",
-            src_lang="ko_Kore",
-            tgt_lang="en_XX",
-            device=-1,
+        coh_client = ClientV2(api_key=coh_api_key)
+        print("[INFO] Cohere client initialized successfully.")
+    except Exception as e:
+        print(f"[ERROR] Failed to initialize Cohere client: {str(e)}")
+        coh_client = None
+
+# Non-English language detection regex patterns
+non_english_regex = re.compile(r"[^\x00-\x7F]+")
+
+def translate_with_cohere(text):
+    """Translate non-English text to English using Cohere LLM"""
+    if coh_client is None or not non_english_regex.search(text):
+        return text
+    
+    try:
+        system_prompt = "You are a professional translator. Translate the following text to English accurately while preserving the meaning and tone. Only provide the translation with no explanations or additional text."
+        
+        messages = [
+            {
+                "role": "system",
+                "content": [{"type": "text", "text": system_prompt}]
+            },
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": text}]
+            }
+        ]
+
+        response = coh_client.chat(
+            model="command-r-plus-08-2024",
+            messages=messages,
+            temperature=0.1
         )
-    except Exception as small_err:
-        print("[WARN] SMaLL-100 load failed →", small_err)
-        # Final fallback: identity – no translation, but the app still runs.
-        translator = None
-
-korean_regex = re.compile(r"[\uac00-\ud7af]+")
-
-def maybe_translate(text: str) -> str:
-    """Translate Korean → English if Korean chars present and translator ready."""
-    if translator is not None and korean_regex.search(text):
-        try:
-            out = translator(text, max_length=256, clean_up_tokenization_spaces=True)
-            return out[0]["translation_text"]
-        except Exception as e:
-            print("[WARN] Translation failed at runtime →", e)
-    return text
+        
+        translated_text = response.text
+        print(f"[INFO] Translated: '{text}' → '{translated_text}'")
+        return translated_text
+    except Exception as e:
+        print(f"[ERROR] Translation failed: {str(e)}")
+        return text
 
 # ------------------------------------------------------------
 # EXAMPLES (Hidden from UI but used for RANDOM button)
@@ -106,26 +117,17 @@ prompt_examples = [
 ]
 
 # ------------------------------------------------------------
-# LLM PROMPT GENERATOR (Updated to use Cohere)
+# LLM PROMPT GENERATOR
 # ------------------------------------------------------------
-# Initialize Cohere client
-coh_api_key = os.getenv("COH_API")
-if not coh_api_key:
-    print("[WARNING] COH_API environment variable not found. LLM features will not work.")
-    coh_client = None
-else:
-    try:
-        coh_client = ClientV2(api_key=coh_api_key)
-        print("[INFO] Cohere client initialized successfully.")
-    except Exception as e:
-        print(f"[ERROR] Failed to initialize Cohere client: {str(e)}")
-        coh_client = None
-
 def generate_prompts(theme):
     """Generate optimal NSFW prompts using the LLM"""
     try:
         if coh_client is None:
             return "Cohere API token not set. Please set the COH_API environment variable."
+        
+        # Translate theme if it's not in English
+        if non_english_regex.search(theme):
+            theme = translate_with_cohere(theme)
         
         print(f"[INFO] Sending request to Cohere API with theme: {theme}")
         
@@ -149,7 +151,7 @@ def generate_prompts(theme):
         - "The older woman sits on the man's lap by the fireplace, his hands resting on her hips. She is unbuttoning his vest, her expression focused and intense. He takes control of the situation as she finishes unbuttoning his shirt, pushing her onto her back and begins to have sex with her."
         - "There is a woman with long black hair. Her face features alluring eyes and full lips, with a slender figure adorned in black lace lingerie. She lies on the bed, loosening her lingerie strap with one hand while seductively glancing downward."
         - "A woman with glasses, lying on the bed in just her bra, spreads her legs wide, revealing all! She wears a sultry expression, gazing directly at the viewer with her brown eyes, her short black hair cascading over the pillow."
-        If the user inputs in Korean, translate their theme first before creating the prompts. Respond ONLY with the 5 numbered English prompts - no explanations, no disclaimers, no extra text.
+        Respond ONLY with the 5 numbered English prompts - no explanations, no disclaimers, no extra text.
         """
 
         # Format messages for Cohere API
@@ -222,8 +224,12 @@ MAX_IMAGE_SIZE = 1216
 
 @spaces.GPU
 def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance_scale, num_inference_steps):
-    prompt = maybe_translate(prompt)
-    negative_prompt = maybe_translate(negative_prompt)
+    # Translate non-English prompts using Cohere
+    if non_english_regex.search(prompt):
+        prompt = translate_with_cohere(prompt)
+    
+    if non_english_regex.search(negative_prompt):
+        negative_prompt = translate_with_cohere(negative_prompt)
 
     if len(prompt.split()) > 60:
         print("[WARN] Prompt >60 words — CLIP may truncate it.")
@@ -283,7 +289,7 @@ body {background: linear-gradient(135deg, #f2e6ff 0%, #e6f0ff 100%); color: #222
 """
 
 author_note = (
-    "**ℹ️ This code provides a test environment to experiment with the censorship limits and technical possibilities of AI-based adult content generation. It serves as an educational tool that offers researchers and creators the opportunity to test various prompt methods and understand the ethical boundaries of image generation technology. Uncensored, natural motion video generation service has also been developed but will be released in the future.Add to Conversation"
+    "**ℹ️ This code provides a test environment to experiment with the censorship limits and technical possibilities of AI-based adult content generation. It serves as an educational tool that offers researchers and creators the opportunity to test various prompt methods and understand the ethical boundaries of image generation technology. Uncensored, natural motion video generation service has also been developed but will be released in the future. You can enter prompts in any language - Korean, English, Japanese, Chinese, or any other language - and our AI will automatically translate and generate images based on your input.**"
 )
 
 # Function to boost prompt with LLM
@@ -316,7 +322,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 label="Keyword Input",
                 show_label=True,
                 max_lines=1,
-                placeholder="Enter a keyword or theme to generate an optimal prompt"
+                placeholder="Enter a keyword or theme in any language to generate an optimal prompt"
             )
             boost_button = gr.Button("BOOST", elem_classes=["boost-btn"])
             random_button = gr.Button("RANDOM", elem_classes=["random-btn"])
@@ -327,7 +333,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 elem_id="prompt-box",
                 show_label=True,
                 max_lines=3,  # Increased to 3 lines (3x original)
-                placeholder="Enter your prompt (Korean or English, 60 words max)",
+                placeholder="Enter your prompt in any language (Korean, English, Japanese, etc.)",
             )
             run_button = gr.Button("Generate", scale=0)
 
@@ -338,7 +344,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             negative_prompt = gr.Text(
                 label="Negative prompt",
                 max_lines=1,
-                placeholder="Enter a negative prompt",
+                placeholder="Enter a negative prompt in any language",
                 value="text, talk bubble, low quality, watermark, signature",
             )
 
