@@ -170,6 +170,7 @@ def translate_with_cohere(text):
 # EXAMPLES (Hidden from UI but used for RANDOM button)
 # ------------------------------------------------------------
 prompt_examples = [
+    "The shy college girl, with glasses and a tight plaid skirt, nervously approaches her professor",
     "Her skirt rose a little higher with each gentle push, a soft blush of blush spreading across her cheeks as she felt the satisfying warmth of his breath on her cheek.",
     "a girl in a school uniform having her skirt pulled up by a boy, and then being fucked",
     "Moody mature anime scene of two lovers fuck under neon rain, sensual atmosphere",
