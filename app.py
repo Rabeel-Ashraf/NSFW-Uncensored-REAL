@@ -542,7 +542,6 @@ body {background: linear-gradient(135deg, #f2e6ff 0%, #e6f0ff 100%); color: #222
 """
 
 
-gr.Markdown("<h1>New Release('NSFW Uncensored Image to Video'): https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video")
 author_note = (
     "**ℹ️ This code provides a test environment to experiment with the censorship limits and technical possibilities of AI-based adult content generation. It serves as an educational tool that offers researchers and creators the opportunity to test various prompt methods and understand the ethical boundaries of image generation technology. Uncensored, natural motion video generation service has also been developed but will be released in the future. You can enter prompts in any language - Korean, English, Japanese, Chinese, or any other language - and our AI will automatically translate and generate images based on your input.**"
 )
@@ -572,6 +571,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         {author_note}
         """, elem_classes=["title"]
     )
+    gr.Markdown("<h1>New Release('NSFW Uncensored Image to Video'): https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video")
     
     # Create state variables to store the current image
     current_image = gr.State(None)
