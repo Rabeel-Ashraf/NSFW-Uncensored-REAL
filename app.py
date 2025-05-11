@@ -564,6 +564,7 @@ def boost_prompt(keyword):
     else:
         return "Failed to generate a suitable prompt. Please try again with a different keyword."
 
+
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     gr.Markdown(
         f"""
@@ -571,8 +572,8 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         {author_note}
         """, elem_classes=["title"]
     )
-    gr.Markdown("<h1>New Release('NSFW Uncensored Image to Video'): https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video")
-    
+    gr.Markdown("<h1>New Release: <a href='https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video' target='_blank'>NSFW Uncensored Image to Video</a></h1>")
+     
     # Create state variables to store the current image
     current_image = gr.State(None)
     current_seed = gr.State(0)
