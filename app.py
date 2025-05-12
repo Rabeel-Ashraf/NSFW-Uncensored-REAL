@@ -572,6 +572,8 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         {author_note}
         """, elem_classes=["title"]
     )
+    
+    gr.Markdown("<h1>New Release: <a href='https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-photo' target='_blank'>NSFW Uncensored Text to Photo</a></h1>")    
     gr.Markdown("<h1>New Release: <a href='https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video' target='_blank'>NSFW Uncensored Image to Video</a></h1>")
      
     # Create state variables to store the current image
