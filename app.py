@@ -572,10 +572,34 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         {author_note}
         """, elem_classes=["title"]
     )
+
+    with gr.Group(elem_classes="model-description"):
+        gr.HTML("""
+        <p>
+        <strong>Adult AI Image & Video Generator</strong><br>
+        </p>
+        <div style="display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; margin-bottom: 20px;">
+            <a href="https://huggingface.co/spaces/Heartsync/NSFW-Uncensored" target="_blank">
+                <img src="https://img.shields.io/static/v1?label=Text%20to%20Image%28Anime%29&message=NSFW%20Uncensored&color=%230000ff&labelColor=%23800080&logo=Huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
+            </a>
+            <a href="https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-photo" target="_blank">
+                <img src="https://img.shields.io/static/v1?label=Text%20to%20Image%28Photo%29&message=NSFW%20Uncensored&color=%230000ff&labelColor=%23800080&logo=Huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
+            </a>
+            <a href="https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video" target="_blank">
+                <img src="https://img.shields.io/static/v1?label=Image%20to%20Video%281%29&message=NSFW%20Uncensored&color=%230000ff&labelColor=%23800080&logo=Huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
+            </a>
+            <a href="https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video2" target="_blank">
+                <img src="https://img.shields.io/static/v1?label=Image%20to%20Video%282%29&message=NSFW%20Uncensored&color=%230000ff&labelColor=%23800080&logo=Huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
+            </a>
+            <a href="https://huggingface.co/spaces/Heartsync/adult" target="_blank">
+                <img src="https://img.shields.io/static/v1?label=Text%20to%20Image%20to%20Video&message=ADULT&color=%23ff00ff&labelColor=%23000080&logo=Huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
+            </a>
+        </div>
+        <p>
+        <small style="opacity: 0.8;">High-quality image generation powered by StableDiffusionXL with video generation capability. Supports long prompts and various artistic styles.</small>
+        </p>
+        """)
     
-    gr.Markdown("<h1>New Release: <a href='https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-photo' target='_blank'>NSFW Uncensored Text to Photo</a></h1>")    
-    gr.Markdown("<h1>New Release: <a href='https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video' target='_blank'>NSFW Uncensored Image to Video</a></h1>")
-     
     # Create state variables to store the current image
     current_image = gr.State(None)
     current_seed = gr.State(0)
