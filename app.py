@@ -612,7 +612,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 show_label=True,
                 max_lines=1,
                 placeholder="Enter a keyword or theme in any language to generate an optimal prompt",
-                value="random,"
+                value="random",
             )
             boost_button = gr.Button("BOOST", elem_classes=["boost-btn"])
             random_button = gr.Button("RANDOM", elem_classes=["random-btn"])
