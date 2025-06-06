@@ -579,6 +579,11 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         <strong>Adult AI Image & Video Generator</strong><br>
         </p>
         <div style="display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; margin-bottom: 20px;">
+
+            <a href="https://huggingface.co/collections/VIDraft/best-open-ai-services-68057e6e312880ea92abaf4c" target="_blank">
+                <img src="https://img.shields.io/static/v1?label=NOVEL%20GENERATOR&message=NSFW%20Uncensored&color=%23ffc0cb&labelColor=%23ffff00&logo=huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
+            </a>
+
             <a href="https://huggingface.co/spaces/Heartsync/NSFW-Uncensored" target="_blank">
                 <img src="https://img.shields.io/static/v1?label=Text%20to%20Image%28Anime%29&message=NSFW%20Uncensored&color=%230000ff&labelColor=%23800080&logo=Huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
             </a>
