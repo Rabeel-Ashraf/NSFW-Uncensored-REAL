@@ -579,7 +579,11 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         <strong>Adult AI Image & Video Generator</strong><br>
         </p>
         <div style="display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; margin-bottom: 20px;">
-
+ 
+            <a href="https://huggingface.co/spaces/Heartsync/FREE-NSFW-HUB" target="_blank">
+                <img src="https://img.shields.io/static/v1?label=huggingface&message=FREE%20NSFW%20HUB&color=%230000ff&labelColor=%23800080&logo=huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
+            </a>
+            
             <a href="https://huggingface.co/spaces/Heartsync/Novel-NSFW" target="_blank">
                 <img src="https://img.shields.io/static/v1?label=NOVEL%20GENERATOR&message=NSFW%20Uncensored&color=%23ffc0cb&labelColor=%23ffff00&logo=huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
             </a>
@@ -590,9 +594,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             <a href="https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-photo" target="_blank">
                 <img src="https://img.shields.io/static/v1?label=Text%20to%20Image%28Photo%29&message=NSFW%20Uncensored&color=%230000ff&labelColor=%23800080&logo=Huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
             </a>
-            <a href="https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video" target="_blank">
-                <img src="https://img.shields.io/static/v1?label=Image%20to%20Video%281%29&message=NSFW%20Uncensored&color=%230000ff&labelColor=%23800080&logo=Huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
-            </a>
+
             <a href="https://huggingface.co/spaces/Heartsync/NSFW-Uncensored-video2" target="_blank">
                 <img src="https://img.shields.io/static/v1?label=Image%20to%20Video%282%29&message=NSFW%20Uncensored&color=%230000ff&labelColor=%23800080&logo=Huggingface&logoColor=%23ffa500&style=for-the-badge" alt="badge">
             </a>
