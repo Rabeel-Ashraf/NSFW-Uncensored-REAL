@@ -4,12 +4,12 @@ import gradio as gr
 import numpy as np
 from PIL import Image
 import random
-from diffusers import StableDiffusionXLPipeline, StableDiffusionPipeline, EulerAncestralDiscreteScheduler
+from diffusers import StableDiffusionXLPipeline, EulerAncestralDiscreteScheduler
 import torch
 from transformers import pipeline as transformers_pipeline
 import re
 from cohere import ClientV2  # Changed from HuggingFace to Cohere
-from huggingface_hub import login  # Add HuggingFace login
+from huggingface_hub import login  # For accessing private models
 
 # ------------------------------------------------------------
 # HUGGINGFACE AUTHENTICATION (if needed for private models)
@@ -18,9 +18,9 @@ hf_token = os.getenv("HF_TOKEN")
 if hf_token:
     try:
         login(token=hf_token)
-        print("[INFO] Logged in to HuggingFace Hub")
+        print("[INFO] Authenticated with HuggingFace Hub")
     except Exception as e:
-        print(f"[WARNING] Failed to login to HuggingFace: {str(e)}")
+        print(f"[WARNING] HuggingFace authentication failed: {str(e)}")
 
 # ------------------------------------------------------------
 # DEVICE SETUP
@@ -30,22 +30,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 # ------------------------------------------------------------
 # MODEL LIST
 # ------------------------------------------------------------
-# Note: Using public models that are accessible without authentication
-# Mix of SDXL and SD1.5 models for variety
 MODEL_LIST = [
-    ("emilianJR/epiCRealism", "H1.png"),  # Realistic model SD1.5
-    ("UnfilteredAI/NSFW", "H2.png"),  # NSFW specialized
-    ("stablediffusionapi/realistic-vision-v51", "H3.png"),  # Realistic vision
-    ("digiplay/AbsoluteReality_v1.8.1", "H4.png"),  # Photorealistic
-    ("Lykon/AnyLoRA", "H5.png"),  # Anime style flexible
-    ("andite/anything-v4.0", "H6.png"),  # Anything V4 anime
-    ("stabilityai/stable-diffusion-xl-base-1.0", "H7.png"),  # SDXL base
-    ("prompthero/openjourney-v4", "H8.png"),  # OpenJourney
-    ("runwayml/stable-diffusion-v1-5", "H9.png")  # SD 1.5 base
-]
-
-# Alternative model list for original models (if you have access)
-ORIGINAL_MODEL_LIST = [
     ("votepurchase/votepurchase-waiREALMIX_v70", "H1.png"),
     ("retwpay/pornmasterPro_noobV3VAE", "H2.png"),
     ("votepurchase/votepurchase-waiREALCN_v10", "H3.png"),
@@ -57,43 +42,11 @@ ORIGINAL_MODEL_LIST = [
     ("votepurchase/novaFurryXL_illustriousV7b", "H9.png")
 ]
 
-# Use original models if specified in environment variable
-USE_ORIGINAL_MODELS = os.getenv("USE_ORIGINAL_MODELS", "false").lower() == "true"
-if USE_ORIGINAL_MODELS:
-    MODEL_LIST = ORIGINAL_MODEL_LIST
-    print("[INFO] Using original model list (may require authentication)")
-else:
-    print("[INFO] Using public model list")
-
-# Fallback model in case of loading errors
-FALLBACK_MODEL = "runwayml/stable-diffusion-v1-5"
-
 # ------------------------------------------------------------
 # GLOBAL PIPELINE VARIABLE
 # ------------------------------------------------------------
 pipe = None
 current_model_id = None
-
-# Load default model on startup
-print("[INFO] Loading default model on startup...")
-try:
-    DEFAULT_MODEL = MODEL_LIST[0][0]
-    # Determine if default model is SDXL
-    is_default_sdxl = "xl" in DEFAULT_MODEL.lower() or "sdxl" in DEFAULT_MODEL.lower()
-    PipelineClass = StableDiffusionXLPipeline if is_default_sdxl else StableDiffusionPipeline
-    
-    pipe = PipelineClass.from_pretrained(
-        DEFAULT_MODEL,
-        torch_dtype=torch.float16,
-        use_safetensors=True,
-    )
-    pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
-    pipe.to(device)
-    current_model_id = DEFAULT_MODEL
-    print(f"[INFO] Default model {DEFAULT_MODEL} loaded successfully")
-except Exception as e:
-    print(f"[WARNING] Failed to load default model: {str(e)}")
-    print("[INFO] Model will be loaded when first requested")
 
 # ------------------------------------------------------------
 # LOAD MODEL FUNCTION
@@ -105,45 +58,34 @@ def load_model(model_id):
     if current_model_id == model_id:
         return f"Model {model_id} is already loaded"
     
-    # Determine if model is SDXL or SD1.5
-    is_sdxl = "xl" in model_id.lower() or "sdxl" in model_id.lower() or model_id in [
-        "stabilityai/stable-diffusion-xl-base-1.0",
-        "votepurchase/votepurchase-7thAnimeXLPonyA_v10",
-        "votepurchase/votepurchase-AnythingXL_xl",
-        "votepurchase/novaFurryXL_illustriousV7b"
-    ]
-    
     try:
-        print(f"[INFO] Loading model: {model_id} (Type: {'SDXL' if is_sdxl else 'SD1.5'})")
+        print(f"[INFO] Loading model: {model_id}")
         
         # Clear previous pipeline from memory
         if pipe is not None:
             del pipe
             torch.cuda.empty_cache()
         
-        # Choose appropriate pipeline class
-        PipelineClass = StableDiffusionXLPipeline if is_sdxl else StableDiffusionPipeline
-        
         # Try to load the model
         try:
-            pipe = PipelineClass.from_pretrained(
+            pipe = StableDiffusionXLPipeline.from_pretrained(
                 model_id,
                 torch_dtype=torch.float16,
-                variant="fp16" if is_sdxl else None,
+                variant="fp16",
                 use_safetensors=True,
             )
         except Exception as e:
             print(f"[WARNING] Failed to load {model_id}, trying without variant...")
             # Try without variant specification
             try:
-                pipe = PipelineClass.from_pretrained(
+                pipe = StableDiffusionXLPipeline.from_pretrained(
                     model_id,
                     torch_dtype=torch.float16,
                     use_safetensors=True,
                 )
             except:
                 # If still fails, try with different settings
-                pipe = PipelineClass.from_pretrained(
+                pipe = StableDiffusionXLPipeline.from_pretrained(
                     model_id,
                     torch_dtype=torch.float16,
                 )
@@ -152,14 +94,9 @@ def load_model(model_id):
         pipe.to(device)
         
         # Force important sub-modules to fp16 for VRAM efficiency
-        if is_sdxl:
-            for attr_name in ['text_encoder', 'text_encoder_2', 'vae', 'unet']:
-                if hasattr(pipe, attr_name):
-                    getattr(pipe, attr_name).to(torch.float16)
-        else:
-            for attr_name in ['text_encoder', 'vae', 'unet']:
-                if hasattr(pipe, attr_name):
-                    getattr(pipe, attr_name).to(torch.float16)
+        for attr_name in ['text_encoder', 'text_encoder_2', 'vae', 'unet']:
+            if hasattr(pipe, attr_name):
+                getattr(pipe, attr_name).to(torch.float16)
         
         current_model_id = model_id
         print(f"[INFO] Model {model_id} loaded successfully")
@@ -167,31 +104,6 @@ def load_model(model_id):
         
     except Exception as e:
         print(f"[ERROR] Failed to load model {model_id}: {str(e)}")
-        
-        # Try fallback model
-        if model_id != FALLBACK_MODEL:
-            print(f"[INFO] Trying fallback model: {FALLBACK_MODEL}")
-            try:
-                pipe = StableDiffusionPipeline.from_pretrained(
-                    FALLBACK_MODEL,
-                    torch_dtype=torch.float16,
-                    use_safetensors=True,
-                )
-                pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
-                pipe.to(device)
-                
-                # Force important sub-modules to fp16
-                for attr_name in ['text_encoder', 'vae', 'unet']:
-                    if hasattr(pipe, attr_name):
-                        getattr(pipe, attr_name).to(torch.float16)
-                
-                current_model_id = FALLBACK_MODEL
-                print(f"[INFO] Fallback model {FALLBACK_MODEL} loaded successfully")
-                return f"Failed to load {model_id}, using fallback model: {FALLBACK_MODEL}"
-            except Exception as fallback_error:
-                print(f"[ERROR] Fallback model also failed: {str(fallback_error)}")
-                return f"Error loading both primary and fallback models: {str(e)}"
-        
         return f"Error loading model: {str(e)}"
 
 # ------------------------------------------------------------
@@ -814,28 +726,13 @@ def select_model(evt: gr.SelectData, gallery_data):
 # Create gallery data
 def create_gallery_data():
     gallery_items = []
-    for i, (model_id, img_path) in enumerate(MODEL_LIST):
-        model_name = model_id.split("/")[-1]
-        
+    for model_id, img_path in MODEL_LIST:
         if os.path.exists(img_path):
-            gallery_items.append((img_path, f"{i+1}. {model_name}"))
+            gallery_items.append((img_path, model_id.split("/")[-1]))
         else:
-            # Create a more informative placeholder
-            placeholder = Image.new('RGB', (300, 300), color=(50 + i*20, 100, 150))
-            # Add text to placeholder (requires PIL.ImageDraw)
-            from PIL import ImageDraw, ImageFont
-            draw = ImageDraw.Draw(placeholder)
-            text = f"Model {i+1}"
-            try:
-                # Try to use a basic font
-                font = ImageFont.load_default()
-                draw.text((150, 150), text, fill=(255, 255, 255), anchor="mm", font=font)
-            except:
-                # If font fails, just use the colored placeholder
-                pass
-            gallery_items.append((placeholder, f"{i+1}. {model_name}"))
-    
-    print(f"[INFO] Created gallery with {len(gallery_items)} models")
+            # Create placeholder if image doesn't exist
+            placeholder = Image.new('RGB', (300, 300), color=(100, 100, 100))
+            gallery_items.append((placeholder, model_id.split("/")[-1]))
     return gallery_items
 
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
@@ -883,35 +780,12 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     # Create state variables to store the current image and selected model
     current_image = gr.State(None)
     current_seed = gr.State(0)
-    selected_model_index = gr.State(0)  # Default to first model
+    selected_model_index = gr.State(None)
 
     with gr.Column(elem_id="col-container", elem_classes=["container", "panel"]):
         # Model selection section
         with gr.Group(elem_id="model-selector-container"):
             gr.Markdown("### 🎨 Select a Model")
-            
-            # Display model info
-            with gr.Row():
-                if USE_ORIGINAL_MODELS:
-                    gr.Markdown("""
-                    **Using Original Models (Private/Gated):**
-                    - These models may require HuggingFace authentication
-                    - Set HF_TOKEN environment variable for access
-                    - If models fail to load, switch to public models
-                    """)
-                else:
-                    gr.Markdown("""
-                    **Available Public Models:**
-                    - Models 1-4: Realistic/Photorealistic styles (SD1.5)
-                    - Models 5-6: Anime/Illustration styles (SD1.5)
-                    - Model 7: SDXL Base (Higher quality, slower)
-                    - Models 8-9: General purpose styles
-                    
-                    *Click on a thumbnail to select a model*
-                    
-                    **Note:** To use original models, set USE_ORIGINAL_MODELS=true
-                    """)
-            
             gallery = gr.Gallery(
                 value=create_gallery_data(),
                 label="Available Models",
@@ -923,7 +797,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 height="400px",
                 preview=False
             )
-            selected_model_display = gr.Markdown(f"Selected Model: {MODEL_LIST[0][0]}", elem_id="selected-model-display")
+            selected_model_display = gr.Markdown("No model selected", elem_id="selected-model-display")
         
         # Add keyword input and boost button
         with gr.Row():
