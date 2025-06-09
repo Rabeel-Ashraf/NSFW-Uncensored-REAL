@@ -1,6 +1,7 @@
 # ------------------------------------------------------------
 # REQUIRED PACKAGES:
-# pip install spaces gradio numpy pillow diffusers transformers torch compel cohere huggingface_hub
+# pip install spaces gradio numpy pillow diffusers transformers torch cohere huggingface_hub
+# Optional: pip install compel (for long prompt support)
 # ------------------------------------------------------------
 
 import os
@@ -9,13 +10,22 @@ import gradio as gr
 import numpy as np
 from PIL import Image
 import random
-from diffusers import StableDiffusionXLPipeline, EulerAncestralDiscreteScheduler
+from diffusers import StableDiffusionXLPipeline, StableDiffusionPipeline, EulerAncestralDiscreteScheduler
 import torch
 from transformers import pipeline as transformers_pipeline
 import re
 from cohere import ClientV2  # Changed from HuggingFace to Cohere
 from huggingface_hub import login  # For accessing private models
-from compel import Compel, ReturnedEmbeddingsType  # For long prompt processing
+
+# Try to import compel for long prompt processing
+try:
+    from compel import Compel, ReturnedEmbeddingsType
+    COMPEL_AVAILABLE = True
+    print("[INFO] Compel library found - long prompt support enabled")
+except ImportError:
+    COMPEL_AVAILABLE = False
+    print("[WARNING] Compel library not found - long prompts may be truncated")
+    print("[INFO] To enable long prompt support, install: pip install compel")
 
 # ------------------------------------------------------------
 # HUGGINGFACE AUTHENTICATION (if needed for private models)
@@ -28,24 +38,41 @@ if hf_token:
     except Exception as e:
         print(f"[WARNING] HuggingFace authentication failed: {str(e)}")
 
+print("=" * 50)
+print("NSFW Multi-Model Image Generator")
+print("=" * 50)
+print("Required packages:")
+print("pip install spaces gradio numpy pillow diffusers transformers torch cohere huggingface_hub")
+print("Optional for long prompt support:")
+print("pip install compel")
+print("=" * 50)
+
 # ------------------------------------------------------------
 # DEVICE SETUP
 # ------------------------------------------------------------
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"[INFO] Using device: {device}")
 
 # ------------------------------------------------------------
 # MODEL LIST
 # ------------------------------------------------------------
+# Mix of original models and public alternatives
 MODEL_LIST = [
-    ("votepurchase/votepurchase-waiREALMIX_v70", "H1.png"),
-    ("retwpay/pornmasterPro_noobV3VAE", "H2.png"),
-    ("votepurchase/votepurchase-waiREALCN_v10", "H3.png"),
-    ("votepurchase/votepurchase-PVCStyleModelMovable_beta27Realistic", "H4.png"),
-    ("votepurchase/votepurchase-7thAnimeXLPonyA_v10", "H5.png"),
-    ("opparco/waiNSFWIllustrious_v120", "H6.png"),
-    ("votepurchase/votepurchase-PVCStyleModelMovable_pony151", "H7.png"),
-    ("votepurchase/votepurchase-AnythingXL_xl", "H8.png"),
-    ("votepurchase/novaFurryXL_illustriousV7b", "H9.png")
+    ("votepurchase/waiREALMIX_v11", "H1.png"),  # SDXL from example
+    ("stabilityai/stable-diffusion-xl-base-1.0", "H2.png"),  # Public SDXL
+    ("runwayml/stable-diffusion-v1-5", "H3.png"),  # Public SD1.5
+    ("votepurchase/PVCStyleModelMovable_beta27Realistic", "H4.png"),  # Original
+    ("cagliostrolab/animagine-xl-3.1", "H5.png"),  # Public anime SDXL
+    ("Lykon/dreamshaper-8", "H6.png"),  # Public artistic SD1.5
+    ("votepurchase/PVCStyleModelMovable_pony151", "H7.png"),  # Original pony
+    ("stablediffusionapi/juggernaut-xl-v8", "H8.png"),  # Public realistic SDXL
+    ("emilianJR/epiCRealism", "H9.png")  # Public photorealistic SD1.5
+]
+
+# Alternative fallback models (public models known to work)
+FALLBACK_MODELS = [
+    "stabilityai/stable-diffusion-xl-base-1.0",
+    "runwayml/stable-diffusion-v1-5",
 ]
 
 # ------------------------------------------------------------
@@ -54,15 +81,6 @@ MODEL_LIST = [
 pipe = None
 compel = None
 current_model_id = None
-
-# Try to load a default model at startup
-try:
-    DEFAULT_MODEL_INDEX = 0
-    DEFAULT_MODEL = MODEL_LIST[DEFAULT_MODEL_INDEX][0]
-    print(f"[INFO] Attempting to load default model: {DEFAULT_MODEL}")
-    load_model(DEFAULT_MODEL)
-except Exception as e:
-    print(f"[WARNING] Failed to load default model at startup: {str(e)}")
 
 # ------------------------------------------------------------
 # LOAD MODEL FUNCTION
@@ -82,38 +100,104 @@ def load_model(model_id):
             del pipe
             if compel is not None:
                 del compel
+                compel = None
             torch.cuda.empty_cache()
         
-        # Load the model with proper settings
-        pipe = StableDiffusionXLPipeline.from_pretrained(
-            model_id,
-            torch_dtype=torch.float16,
-            variant="fp16",
-            use_safetensors=True,
-        )
+        # Determine if model is SDXL based on name patterns
+        model_lower = model_id.lower()
+        is_sdxl = any(pattern in model_lower for pattern in ['xl', 'sdxl', 'pony'])
+        
+        # For waiREALMIX_v11, it's actually SDXL based on the example code
+        if "waiREALMIX" in model_id:
+            is_sdxl = True
+        
+        # Choose appropriate pipeline class
+        PipelineClass = StableDiffusionXLPipeline if is_sdxl else StableDiffusionPipeline
+        
+        print(f"[INFO] Using {'SDXL' if is_sdxl else 'SD1.5'} pipeline for {model_id}")
+        
+        # Try different loading strategies
+        try:
+            # First attempt with all options
+            pipe = PipelineClass.from_pretrained(
+                model_id,
+                torch_dtype=torch.float16,
+                variant="fp16" if is_sdxl else None,
+                use_safetensors=True,
+            )
+        except Exception as e1:
+            print(f"[WARNING] First attempt failed: {str(e1)}")
+            try:
+                # Second attempt without variant
+                pipe = PipelineClass.from_pretrained(
+                    model_id,
+                    torch_dtype=torch.float16,
+                    use_safetensors=True,
+                )
+            except Exception as e2:
+                print(f"[WARNING] Second attempt failed: {str(e2)}")
+                try:
+                    # Third attempt with minimal options
+                    pipe = PipelineClass.from_pretrained(
+                        model_id,
+                        torch_dtype=torch.float16,
+                    )
+                except Exception as e3:
+                    print(f"[ERROR] All attempts failed for {model_id}")
+                    
+                    # Try fallback models
+                    for fallback in FALLBACK_MODELS:
+                        try:
+                            print(f"[INFO] Trying fallback model: {fallback}")
+                            fb_is_sdxl = "xl" in fallback.lower()
+                            FallbackPipeline = StableDiffusionXLPipeline if fb_is_sdxl else StableDiffusionPipeline
+                            pipe = FallbackPipeline.from_pretrained(
+                                fallback,
+                                torch_dtype=torch.float16,
+                                use_safetensors=True,
+                            )
+                            model_id = fallback  # Update model_id to fallback
+                            is_sdxl = fb_is_sdxl
+                            print(f"[SUCCESS] Loaded fallback model: {fallback}")
+                            break
+                        except:
+                            continue
+                    
+                    if pipe is None:
+                        raise Exception("Failed to load any model")
         
         pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
         pipe.to(device)
         
         # Force all components to use float16
-        pipe.text_encoder.to(torch.float16)
-        pipe.text_encoder_2.to(torch.float16)
-        pipe.vae.to(torch.float16)
-        pipe.unet.to(torch.float16)
+        if is_sdxl:
+            for component in ['text_encoder', 'text_encoder_2', 'vae', 'unet']:
+                if hasattr(pipe, component) and getattr(pipe, component) is not None:
+                    getattr(pipe, component).to(torch.float16)
+        else:
+            for component in ['text_encoder', 'vae', 'unet']:
+                if hasattr(pipe, component) and getattr(pipe, component) is not None:
+                    getattr(pipe, component).to(torch.float16)
         
-        # Initialize Compel for long prompt processing
-        try:
-            compel = Compel(
-                tokenizer=[pipe.tokenizer, pipe.tokenizer_2],
-                text_encoder=[pipe.text_encoder, pipe.text_encoder_2],
-                returned_embeddings_type=ReturnedEmbeddingsType.PENULTIMATE_HIDDEN_STATES_NON_NORMALIZED,
-                requires_pooled=[False, True],
-                truncate_long_prompts=False
-            )
-            print("[INFO] Compel initialized successfully")
-        except Exception as e:
-            print(f"[WARNING] Failed to initialize Compel: {str(e)}")
+        # Initialize Compel for long prompt processing if available and model is SDXL
+        if COMPEL_AVAILABLE and is_sdxl:
+            try:
+                from compel import Compel, ReturnedEmbeddingsType
+                compel = Compel(
+                    tokenizer=[pipe.tokenizer, pipe.tokenizer_2],
+                    text_encoder=[pipe.text_encoder, pipe.text_encoder_2],
+                    returned_embeddings_type=ReturnedEmbeddingsType.PENULTIMATE_HIDDEN_STATES_NON_NORMALIZED,
+                    requires_pooled=[False, True],
+                    truncate_long_prompts=False
+                )
+                print("[INFO] Compel initialized successfully")
+            except Exception as e:
+                print(f"[WARNING] Failed to initialize Compel: {str(e)}")
+                compel = None
+        else:
             compel = None
+            if not is_sdxl:
+                print("[INFO] Compel not initialized (SD1.5 model)")
         
         current_model_id = model_id
         print(f"[INFO] Model {model_id} loaded successfully")
@@ -427,7 +511,7 @@ def process_long_prompt(prompt, negative_prompt=""):
     """Simple long prompt processing using Compel"""
     global compel
     
-    if compel is None:
+    if not COMPEL_AVAILABLE or compel is None:
         return None, None
     
     try:
@@ -461,7 +545,12 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     if pipe is None or current_model_id != model_id:
         load_status = load_model(model_id)
         if "Error" in load_status:
-            return Image.new("RGB", (512, 512), color=(100, 100, 100)), seed, load_status
+            error_msg = f"Failed to load {model_id}. "
+            if "404" in load_status or "Repository Not Found" in load_status:
+                error_msg += "This model may be private or does not exist. Please ensure you have set HF_TOKEN if it's a private model."
+            else:
+                error_msg += "Please try another model or check your internet connection."
+            return Image.new("RGB", (512, 512), color=(100, 100, 100)), seed, error_msg
     
     print(f"[DEBUG] Original prompt received: '{prompt}'")
     print(f"[DEBUG] Original negative prompt received: '{negative_prompt}'")
@@ -613,6 +702,9 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
 
     # Check if long prompt processing is needed
     use_long_prompt = len(prompt.split()) > 60 or len(prompt) > 300
+    
+    if use_long_prompt and (not COMPEL_AVAILABLE or compel is None):
+        print("[WARN] Long prompt detected but Compel is not available - prompt may be truncated")
 
     if randomize_seed:
         seed = random.randint(0, MAX_SEED)
@@ -620,8 +712,8 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     generator = torch.Generator(device=device).manual_seed(seed)
 
     try:
-        # Try long prompt processing first if prompt is long
-        if use_long_prompt and compel is not None:
+        # Try long prompt processing first if prompt is long and compel is available
+        if use_long_prompt and compel is not None and COMPEL_AVAILABLE:
             print("[INFO] Using long prompt processing...")
             conditioning, pooled = process_long_prompt(prompt, negative_prompt)
             
@@ -760,7 +852,11 @@ body {background: linear-gradient(135deg, #f2e6ff 0%, #e6f0ff 100%); color: #222
 
 
 author_note = (
-    "**ℹ️ This code provides a test environment to experiment with the censorship limits and technical possibilities of AI-based adult content generation. It serves as an educational tool that offers researchers and creators the opportunity to test various prompt methods and understand the ethical boundaries of image generation technology. Uncensored, natural motion video generation service has also been developed but will be released in the future. You can enter prompts in any language - Korean, English, Japanese, Chinese, or any other language - and our AI will automatically translate and generate images based on your input.**"
+    "**ℹ️ This code provides a test environment to experiment with the censorship limits and technical possibilities of AI-based adult content generation. "
+    "It serves as an educational tool that offers researchers and creators the opportunity to test various prompt methods and understand the ethical boundaries of image generation technology. "
+    "Uncensored, natural motion video generation service has also been developed but will be released in the future. "
+    "You can enter prompts in any language - Korean, English, Japanese, Chinese, or any other language - and our AI will automatically translate and generate images based on your input.**\n\n"
+    "**⚠️ Note: Some models may require authentication. Public models are marked and work without HF_TOKEN.**"
 )
 
 
@@ -787,16 +883,29 @@ def select_model(evt: gr.SelectData, gallery_data):
     model_name = MODEL_LIST[selected_index][0]
     return selected_index, f"Selected Model: {model_name}"
 
-# Create gallery data
+# Create gallery data with enhanced labels
 def create_gallery_data():
     gallery_items = []
-    for model_id, img_path in MODEL_LIST:
+    for i, (model_id, img_path) in enumerate(MODEL_LIST):
+        model_name = model_id.split("/")[-1]
+        
+        # Add indicators for public models
+        if model_id in ["stabilityai/stable-diffusion-xl-base-1.0", 
+                       "runwayml/stable-diffusion-v1-5",
+                       "stablediffusionapi/juggernaut-xl-v8",
+                       "emilianJR/epiCRealism",
+                       "cagliostrolab/animagine-xl-3.1",
+                       "Lykon/dreamshaper-8"]:
+            label = f"{i+1}. {model_name} (Public)"
+        else:
+            label = f"{i+1}. {model_name}"
+        
         if os.path.exists(img_path):
-            gallery_items.append((img_path, model_id.split("/")[-1]))
+            gallery_items.append((img_path, label))
         else:
             # Create placeholder if image doesn't exist
             placeholder = Image.new('RGB', (300, 300), color=(100, 100, 100))
-            gallery_items.append((placeholder, model_id.split("/")[-1]))
+            gallery_items.append((placeholder, label))
     return gallery_items
 
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
@@ -844,12 +953,27 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     # Create state variables to store the current image and selected model
     current_image = gr.State(None)
     current_seed = gr.State(0)
-    selected_model_index = gr.State(0)  # Default to first model
+    selected_model_index = gr.State(None)
 
     with gr.Column(elem_id="col-container", elem_classes=["container", "panel"]):
         # Model selection section
         with gr.Group(elem_id="model-selector-container"):
             gr.Markdown("### 🎨 Select a Model")
+            
+            # Model info and tips
+            with gr.Row():
+                gr.Markdown("""
+                **Model Information:**
+                - Models 1-3: Realistic/Photorealistic styles
+                - Models 4-6: Anime/Illustration styles  
+                - Models 7-9: General purpose/Base models
+                
+                **Note:** Some models may be private/gated. If a model fails to load:
+                1. Check if you have set HF_TOKEN environment variable
+                2. The app will automatically try public alternatives
+                3. Models marked as "Public" should work without authentication
+                """)
+            
             gallery = gr.Gallery(
                 value=create_gallery_data(),
                 label="Available Models",
@@ -861,7 +985,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 height="400px",
                 preview=False
             )
-            selected_model_display = gr.Markdown(f"Selected Model: {MODEL_LIST[0][0]}", elem_id="selected-model-display")
+            selected_model_display = gr.Markdown("No model selected", elem_id="selected-model-display")
         
         # Add keyword input and boost button
         with gr.Row():
@@ -881,13 +1005,14 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 elem_id="prompt-box",
                 show_label=True,
                 max_lines=3,  # Increased to 3 lines (3x original)
-                placeholder="Enter your prompt in any language (Korean, English, Japanese, etc.) - long prompts are automatically supported",
+                placeholder="Enter your prompt in any language (Korean, English, Japanese, etc.)" + 
+                           (" - long prompts are automatically supported" if COMPEL_AVAILABLE else " - prompts over 60 words may be truncated"),
             )
             run_button = gr.Button("Generate", scale=0)
 
         # Image output area
         result = gr.Image(label="Generated Image", elem_classes=["gr-image"])
-        status_text = gr.Textbox(label="Status", interactive=False)
+        status_text = gr.Textbox(label="Status", interactive=False, value="Please select a model from the gallery above to start")
 
         with gr.Accordion("Advanced Settings", open=False, elem_classes=["gr-accordion"]):
             negative_prompt = gr.Text(
