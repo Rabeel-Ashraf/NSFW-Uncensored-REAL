@@ -56,6 +56,7 @@ print(f"[INFO] Using device: {device}")
 # ------------------------------------------------------------
 # MODEL LIST
 # ------------------------------------------------------------
+# Original model list as provided by user
 MODEL_LIST = [
     ("votepurchase/votepurchase-waiREALMIX_v70", "H1.png"),
     ("retwpay/pornmasterPro_noobV3VAE", "H2.png"),
@@ -66,6 +67,17 @@ MODEL_LIST = [
     ("votepurchase/votepurchase-PVCStyleModelMovable_pony151", "H7.png"),
     ("votepurchase/votepurchase-AnythingXL_xl", "H8.png"),
     ("votepurchase/novaFurryXL_illustriousV7b", "H9.png")
+]
+
+# Known working alternatives (from example code)
+MODEL_ALTERNATIVES = {
+    "votepurchase/votepurchase-waiREALMIX_v70": "votepurchase/waiREALMIX_v11",
+}
+
+# Public fallback models
+FALLBACK_MODELS = [
+    "stabilityai/stable-diffusion-xl-base-1.0",
+    "runwayml/stable-diffusion-v1-5",
 ]
 
 # ------------------------------------------------------------
@@ -90,6 +102,9 @@ if PRELOAD_MODEL:
 # ------------------------------------------------------------
 def load_model(model_id):
     global pipe, compel, current_model_id
+    
+    # Store original model ID for comparison
+    original_model_id = model_id
     
     # Skip if model is already loaded
     if current_model_id == model_id:
@@ -121,6 +136,10 @@ def load_model(model_id):
         
         print(f"[INFO] Using {'SDXL' if is_sdxl else 'SD1.5'} pipeline for {model_id}")
         
+        # Debug: Print full model path
+        print(f"[DEBUG] Attempting to load from HuggingFace Hub: {model_id}")
+        print(f"[DEBUG] HF_TOKEN available: {'Yes' if os.getenv('HF_TOKEN') else 'No'}")
+        
         # Try different loading strategies
         try:
             # First attempt with all options (matching example code exactly)
@@ -149,7 +168,68 @@ def load_model(model_id):
                     )
                 except Exception as e3:
                     print(f"[ERROR] All attempts failed for {model_id}")
-                    raise Exception(f"Failed to load model {model_id}: {str(e3)}")
+                    
+                    # Try alternative model if available
+                    if model_id in MODEL_ALTERNATIVES:
+                        alt_model = MODEL_ALTERNATIVES[model_id]
+                        print(f"[INFO] Trying alternative model: {alt_model}")
+                        try:
+                            # Determine if alternative is SDXL
+                            alt_is_sdxl = any(p in alt_model.lower() for p in ['xl', 'sdxl', 'pony']) or 'waiREALMIX' in alt_model
+                            AltPipelineClass = StableDiffusionXLPipeline if alt_is_sdxl else StableDiffusionPipeline
+                            
+                            pipe = AltPipelineClass.from_pretrained(
+                                alt_model,
+                                torch_dtype=torch.float16,
+                                variant="fp16" if alt_is_sdxl else None,
+                                use_safetensors=True,
+                            )
+                            model_id = alt_model  # Update to successful alternative
+                            is_sdxl = alt_is_sdxl
+                            print(f"[SUCCESS] Loaded alternative model: {alt_model}")
+                        except Exception as alt_e:
+                            print(f"[ERROR] Alternative model also failed: {str(alt_e)}")
+                            # Try public fallback
+                            for fallback in FALLBACK_MODELS:
+                                try:
+                                    print(f"[INFO] Trying fallback model: {fallback}")
+                                    fb_is_sdxl = "xl" in fallback.lower()
+                                    FallbackPipeline = StableDiffusionXLPipeline if fb_is_sdxl else StableDiffusionPipeline
+                                    pipe = FallbackPipeline.from_pretrained(
+                                        fallback,
+                                        torch_dtype=torch.float16,
+                                        use_safetensors=True,
+                                    )
+                                    model_id = fallback
+                                    is_sdxl = fb_is_sdxl
+                                    print(f"[SUCCESS] Loaded fallback model: {fallback}")
+                                    break
+                                except:
+                                    continue
+                            
+                            if pipe is None:
+                                raise Exception(f"Failed to load model, alternative, and fallbacks")
+                    else:
+                        # No alternative defined, try fallbacks
+                        for fallback in FALLBACK_MODELS:
+                            try:
+                                print(f"[INFO] Trying fallback model: {fallback}")
+                                fb_is_sdxl = "xl" in fallback.lower()
+                                FallbackPipeline = StableDiffusionXLPipeline if fb_is_sdxl else StableDiffusionPipeline
+                                pipe = FallbackPipeline.from_pretrained(
+                                    fallback,
+                                    torch_dtype=torch.float16,
+                                    use_safetensors=True,
+                                )
+                                model_id = fallback
+                                is_sdxl = fb_is_sdxl
+                                print(f"[SUCCESS] Loaded fallback model: {fallback}")
+                                break
+                            except:
+                                continue
+                        
+                        if pipe is None:
+                            raise Exception(f"Failed to load model {model_id} and all fallbacks")
         
         pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
         pipe.to(device)
@@ -201,7 +281,12 @@ def load_model(model_id):
         
         current_model_id = model_id
         print(f"[INFO] Model {model_id} loaded successfully")
-        return f"Model loaded: {model_id}"
+        
+        # Return success message with actual loaded model
+        if model_id != original_model_id:
+            return f"Model loaded: {model_id} (alternative for {original_model_id})"
+        else:
+            return f"Model loaded: {model_id}"
         
     except Exception as e:
         print(f"[ERROR] Failed to load model {model_id}: {str(e)}")
@@ -553,7 +638,14 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     if pipe is None or current_model_id != model_id:
         load_status = load_model(model_id)
         if "Error" in load_status:
-            return Image.new("RGB", (512, 512), color=(100, 100, 100)), seed, load_status
+            error_msg = f"Failed to load {model_id}. "
+            if "404" in load_status or "Repository Not Found" in load_status or "Cannot load model" in load_status:
+                error_msg += "\n\nPossible solutions:\n"
+                error_msg += "1. Check if model name is correct (no duplicate prefixes)\n"
+                error_msg += "2. Set HF_TOKEN environment variable if model is private\n"
+                error_msg += "3. Try alternative models or public models\n"
+                error_msg += f"4. Current model path: {model_id}"
+            return Image.new("RGB", (512, 512), color=(100, 100, 100)), seed, error_msg
     
     print(f"[DEBUG] Original prompt received: '{prompt}'")
     print(f"[DEBUG] Original negative prompt received: '{negative_prompt}'")
