@@ -16,20 +16,65 @@ from cohere import ClientV2  # Changed from HuggingFace to Cohere
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # ------------------------------------------------------------
-# STABLE DIFFUSION XL PIPELINE
+# MODEL LIST
 # ------------------------------------------------------------
-pipe = StableDiffusionXLPipeline.from_pretrained(
-    "Heartsync/NSFW-Uncensored",
-    torch_dtype=torch.float16,
-    variant="fp16",
-    use_safetensors=True,
-)
-pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
-pipe.to(device)
+MODEL_LIST = [
+    ("votepurchase/votepurchase-waiREALMIX_v70", "H1.png"),
+    ("retwpay/pornmasterPro_noobV3VAE", "H2.png"),
+    ("votepurchase/votepurchase-waiREALCN_v10", "H3.png"),
+    ("votepurchase/votepurchase-PVCStyleModelMovable_beta27Realistic", "H4.png"),
+    ("votepurchase/votepurchase-7thAnimeXLPonyA_v10", "H5.png"),
+    ("opparco/waiNSFWIllustrious_v120", "H6.png"),
+    ("votepurchase/votepurchase-PVCStyleModelMovable_pony151", "H7.png"),
+    ("votepurchase/votepurchase-AnythingXL_xl", "H8.png"),
+    ("votepurchase/novaFurryXL_illustriousV7b", "H9.png")
+]
 
-# Force important sub-modules to fp16 for VRAM efficiency
-for sub in (pipe.text_encoder, pipe.text_encoder_2, pipe.vae, pipe.unet):
-    sub.to(torch.float16)
+# ------------------------------------------------------------
+# GLOBAL PIPELINE VARIABLE
+# ------------------------------------------------------------
+pipe = None
+current_model_id = None
+
+# ------------------------------------------------------------
+# LOAD MODEL FUNCTION
+# ------------------------------------------------------------
+def load_model(model_id):
+    global pipe, current_model_id
+    
+    # Skip if model is already loaded
+    if current_model_id == model_id:
+        return f"Model {model_id} is already loaded"
+    
+    try:
+        print(f"[INFO] Loading model: {model_id}")
+        
+        # Clear previous pipeline from memory
+        if pipe is not None:
+            del pipe
+            torch.cuda.empty_cache()
+        
+        # Load new pipeline
+        pipe = StableDiffusionXLPipeline.from_pretrained(
+            model_id,
+            torch_dtype=torch.float16,
+            variant="fp16",
+            use_safetensors=True,
+        )
+        pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
+        pipe.to(device)
+        
+        # Force important sub-modules to fp16 for VRAM efficiency
+        for sub in (pipe.text_encoder, pipe.text_encoder_2, pipe.vae, pipe.unet):
+            sub.to(torch.float16)
+        
+        current_model_id = model_id
+        print(f"[INFO] Model {model_id} loaded successfully")
+        return f"Model loaded: {model_id}"
+        
+    except Exception as e:
+        print(f"[ERROR] Failed to load model {model_id}: {str(e)}")
+        return f"Error loading model: {str(e)}"
 
 # ------------------------------------------------------------
 # INITIALIZE COHERE CLIENT FOR TRANSLATIONS AND PROMPT GENERATION
@@ -333,10 +378,24 @@ MAX_SEED = np.iinfo(np.int32).max
 MAX_IMAGE_SIZE = 1216
 
 @spaces.GPU
-def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance_scale, num_inference_steps):
+def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance_scale, num_inference_steps, selected_model_index):
     """
     중요: 프롬프트 텍스트에 한글이나 다른 비영어 문자가 있으면 반드시 영어로 번역해야 합니다.
     """
+    global pipe
+    
+    # Check if model needs to be loaded
+    if selected_model_index is None:
+        return Image.new("RGB", (512, 512), color=(100, 100, 100)), seed, "Please select a model first"
+    
+    model_id = MODEL_LIST[selected_model_index][0]
+    
+    # Load model if not already loaded
+    if pipe is None or current_model_id != model_id:
+        load_status = load_model(model_id)
+        if "Error" in load_status:
+            return Image.new("RGB", (512, 512), color=(100, 100, 100)), seed, load_status
+    
     print(f"[DEBUG] Original prompt received: '{prompt}'")
     print(f"[DEBUG] Original negative prompt received: '{negative_prompt}'")
     
@@ -483,6 +542,7 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     
     print(f"[INFO] 최종 사용될 프롬프트: '{prompt}'")
     print(f"[INFO] 최종 사용될 네거티브 프롬프트: '{negative_prompt}'")
+    print(f"[INFO] Using model: {model_id}")
 
     if len(prompt.split()) > 60:
         print("[WARN] Prompt >60 words — CLIP may truncate it.")
@@ -502,10 +562,10 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
             height=height,
             generator=generator,
         ).images[0]
-        return output_image, seed
+        return output_image, seed, f"Image generated with {model_id}"
     except RuntimeError as e:
         print(f"[ERROR] Diffusion failed → {e}")
-        return Image.new("RGB", (width, height), color=(0, 0, 0)), seed
+        return Image.new("RGB", (width, height), color=(0, 0, 0)), seed, f"Generation error: {str(e)}"
 
 # Function to select a random example prompt
 def get_random_prompt():
@@ -539,6 +599,69 @@ body {background: linear-gradient(135deg, #f2e6ff 0%, #e6f0ff 100%); color: #222
 }
 .gr-accordion {border-radius: 10px; overflow: hidden; transition: all 0.3s ease;}
 .gr-accordion:hover {box-shadow: 0 5px 15px rgba(0,0,0,0.1);}
+
+/* Model selection grid styles */
+.model-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 15px;
+    margin: 20px 0;
+}
+
+.model-item {
+    position: relative;
+    cursor: pointer;
+    border-radius: 12px;
+    overflow: hidden;
+    transition: all 0.3s ease;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+}
+
+.model-item:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 8px 20px rgba(0,0,0,0.2);
+}
+
+.model-item.selected {
+    border: 3px solid #7fbdf6;
+    box-shadow: 0 0 20px rgba(127, 189, 246, 0.5);
+}
+
+.model-image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.model-name {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(to top, rgba(0,0,0,0.8), rgba(0,0,0,0));
+    color: white;
+    padding: 10px;
+    font-size: 0.9em;
+    text-align: center;
+}
+
+#model-selector-container {
+    background: rgba(255, 255, 255, 0.9);
+    padding: 20px;
+    border-radius: 15px;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+}
+
+#selected-model-display {
+    text-align: center;
+    padding: 10px;
+    background: #e6f0ff;
+    border-radius: 8px;
+    margin-top: 10px;
+    font-weight: bold;
+    color: #6600cc;
+}
 """
 
 
@@ -564,6 +687,23 @@ def boost_prompt(keyword):
     else:
         return "Failed to generate a suitable prompt. Please try again with a different keyword."
 
+# Model selection handler
+def select_model(evt: gr.SelectData, gallery_data):
+    selected_index = evt.index
+    model_name = MODEL_LIST[selected_index][0]
+    return selected_index, f"Selected Model: {model_name}"
+
+# Create gallery data
+def create_gallery_data():
+    gallery_items = []
+    for model_id, img_path in MODEL_LIST:
+        if os.path.exists(img_path):
+            gallery_items.append((img_path, model_id.split("/")[-1]))
+        else:
+            # Create placeholder if image doesn't exist
+            placeholder = Image.new('RGB', (300, 300), color=(100, 100, 100))
+            gallery_items.append((placeholder, model_id.split("/")[-1]))
+    return gallery_items
 
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     gr.Markdown(
@@ -607,11 +747,28 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         </p>
         """)
     
-    # Create state variables to store the current image
+    # Create state variables to store the current image and selected model
     current_image = gr.State(None)
     current_seed = gr.State(0)
+    selected_model_index = gr.State(None)
 
     with gr.Column(elem_id="col-container", elem_classes=["container", "panel"]):
+        # Model selection section
+        with gr.Group(elem_id="model-selector-container"):
+            gr.Markdown("### 🎨 Select a Model")
+            gallery = gr.Gallery(
+                value=create_gallery_data(),
+                label="Available Models",
+                show_label=False,
+                elem_id="model-gallery",
+                columns=3,
+                rows=3,
+                object_fit="cover",
+                height="400px",
+                preview=False
+            )
+            selected_model_display = gr.Markdown("No model selected", elem_id="selected-model-display")
+        
         # Add keyword input and boost button
         with gr.Row():
             keyword_input = gr.Text(
@@ -636,6 +793,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
 
         # Image output area
         result = gr.Image(label="Generated Image", elem_classes=["gr-image"])
+        status_text = gr.Textbox(label="Status", interactive=False)
 
         with gr.Accordion("Advanced Settings", open=False, elem_classes=["gr-accordion"]):
             negative_prompt = gr.Text(
@@ -659,6 +817,13 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     # Define a function to store the generated image in state
     def update_image_state(img, seed_val):
         return img, seed_val
+
+    # Connect model selection
+    gallery.select(
+        fn=select_model,
+        inputs=[gallery],
+        outputs=[selected_model_index, selected_model_display]
+    )
 
     # Connect boost button to generate prompt
     boost_button.click(
@@ -686,8 +851,9 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
             height,
             guidance_scale,
             num_inference_steps,
+            selected_model_index
         ],
-        outputs=[result, current_seed]
+        outputs=[result, current_seed, status_text]
     ).then(
         fn=update_image_state,
         inputs=[result, current_seed],
