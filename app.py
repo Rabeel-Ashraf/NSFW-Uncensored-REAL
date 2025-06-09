@@ -56,17 +56,16 @@ print(f"[INFO] Using device: {device}")
 # ------------------------------------------------------------
 # MODEL LIST
 # ------------------------------------------------------------
-# Mix of original models and public alternatives
 MODEL_LIST = [
-    ("votepurchase/waiREALMIX_v11", "H1.png"),  # SDXL from example
-    ("stabilityai/stable-diffusion-xl-base-1.0", "H2.png"),  # Public SDXL
-    ("runwayml/stable-diffusion-v1-5", "H3.png"),  # Public SD1.5
-    ("votepurchase/PVCStyleModelMovable_beta27Realistic", "H4.png"),  # Original
-    ("cagliostrolab/animagine-xl-3.1", "H5.png"),  # Public anime SDXL
-    ("Lykon/dreamshaper-8", "H6.png"),  # Public artistic SD1.5
-    ("votepurchase/PVCStyleModelMovable_pony151", "H7.png"),  # Original pony
-    ("stablediffusionapi/juggernaut-xl-v8", "H8.png"),  # Public realistic SDXL
-    ("emilianJR/epiCRealism", "H9.png")  # Public photorealistic SD1.5
+    ("votepurchase/votepurchase-waiREALMIX_v70", "H1.png"),
+    ("retwpay/pornmasterPro_noobV3VAE", "H2.png"),
+    ("votepurchase/votepurchase-waiREALCN_v10", "H3.png"),
+    ("votepurchase/votepurchase-PVCStyleModelMovable_beta27Realistic", "H4.png"),
+    ("votepurchase/votepurchase-7thAnimeXLPonyA_v10", "H5.png"),
+    ("opparco/waiNSFWIllustrious_v120", "H6.png"),
+    ("votepurchase/votepurchase-PVCStyleModelMovable_pony151", "H7.png"),
+    ("votepurchase/votepurchase-AnythingXL_xl", "H8.png"),
+    ("votepurchase/novaFurryXL_illustriousV7b", "H9.png")
 ]
 
 # Alternative fallback models (public models known to work)
@@ -107,10 +106,6 @@ def load_model(model_id):
         model_lower = model_id.lower()
         is_sdxl = any(pattern in model_lower for pattern in ['xl', 'sdxl', 'pony'])
         
-        # For waiREALMIX_v11, it's actually SDXL based on the example code
-        if "waiREALMIX" in model_id:
-            is_sdxl = True
-        
         # Choose appropriate pipeline class
         PipelineClass = StableDiffusionXLPipeline if is_sdxl else StableDiffusionPipeline
         
@@ -146,7 +141,8 @@ def load_model(model_id):
                     print(f"[ERROR] All attempts failed for {model_id}")
                     
                     # Try fallback models
-                    for fallback in FALLBACK_MODELS:
+                    fallback_models = ["stabilityai/stable-diffusion-xl-base-1.0", "runwayml/stable-diffusion-v1-5"]
+                    for fallback in fallback_models:
                         try:
                             print(f"[INFO] Trying fallback model: {fallback}")
                             fb_is_sdxl = "xl" in fallback.lower()
@@ -545,12 +541,7 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     if pipe is None or current_model_id != model_id:
         load_status = load_model(model_id)
         if "Error" in load_status:
-            error_msg = f"Failed to load {model_id}. "
-            if "404" in load_status or "Repository Not Found" in load_status:
-                error_msg += "This model may be private or does not exist. Please ensure you have set HF_TOKEN if it's a private model."
-            else:
-                error_msg += "Please try another model or check your internet connection."
-            return Image.new("RGB", (512, 512), color=(100, 100, 100)), seed, error_msg
+            return Image.new("RGB", (512, 512), color=(100, 100, 100)), seed, load_status
     
     print(f"[DEBUG] Original prompt received: '{prompt}'")
     print(f"[DEBUG] Original negative prompt received: '{negative_prompt}'")
@@ -852,11 +843,7 @@ body {background: linear-gradient(135deg, #f2e6ff 0%, #e6f0ff 100%); color: #222
 
 
 author_note = (
-    "**ℹ️ This code provides a test environment to experiment with the censorship limits and technical possibilities of AI-based adult content generation. "
-    "It serves as an educational tool that offers researchers and creators the opportunity to test various prompt methods and understand the ethical boundaries of image generation technology. "
-    "Uncensored, natural motion video generation service has also been developed but will be released in the future. "
-    "You can enter prompts in any language - Korean, English, Japanese, Chinese, or any other language - and our AI will automatically translate and generate images based on your input.**\n\n"
-    "**⚠️ Note: Some models may require authentication. Public models are marked and work without HF_TOKEN.**"
+    "**ℹ️ This code provides a test environment to experiment with the censorship limits and technical possibilities of AI-based adult content generation. It serves as an educational tool that offers researchers and creators the opportunity to test various prompt methods and understand the ethical boundaries of image generation technology. Uncensored, natural motion video generation service has also been developed but will be released in the future. You can enter prompts in any language - Korean, English, Japanese, Chinese, or any other language - and our AI will automatically translate and generate images based on your input.**"
 )
 
 
@@ -883,29 +870,16 @@ def select_model(evt: gr.SelectData, gallery_data):
     model_name = MODEL_LIST[selected_index][0]
     return selected_index, f"Selected Model: {model_name}"
 
-# Create gallery data with enhanced labels
+# Create gallery data
 def create_gallery_data():
     gallery_items = []
-    for i, (model_id, img_path) in enumerate(MODEL_LIST):
-        model_name = model_id.split("/")[-1]
-        
-        # Add indicators for public models
-        if model_id in ["stabilityai/stable-diffusion-xl-base-1.0", 
-                       "runwayml/stable-diffusion-v1-5",
-                       "stablediffusionapi/juggernaut-xl-v8",
-                       "emilianJR/epiCRealism",
-                       "cagliostrolab/animagine-xl-3.1",
-                       "Lykon/dreamshaper-8"]:
-            label = f"{i+1}. {model_name} (Public)"
-        else:
-            label = f"{i+1}. {model_name}"
-        
+    for model_id, img_path in MODEL_LIST:
         if os.path.exists(img_path):
-            gallery_items.append((img_path, label))
+            gallery_items.append((img_path, model_id.split("/")[-1]))
         else:
             # Create placeholder if image doesn't exist
             placeholder = Image.new('RGB', (300, 300), color=(100, 100, 100))
-            gallery_items.append((placeholder, label))
+            gallery_items.append((placeholder, model_id.split("/")[-1]))
     return gallery_items
 
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
@@ -959,21 +933,6 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
         # Model selection section
         with gr.Group(elem_id="model-selector-container"):
             gr.Markdown("### 🎨 Select a Model")
-            
-            # Model info and tips
-            with gr.Row():
-                gr.Markdown("""
-                **Model Information:**
-                - Models 1-3: Realistic/Photorealistic styles
-                - Models 4-6: Anime/Illustration styles  
-                - Models 7-9: General purpose/Base models
-                
-                **Note:** Some models may be private/gated. If a model fails to load:
-                1. Check if you have set HF_TOKEN environment variable
-                2. The app will automatically try public alternatives
-                3. Models marked as "Public" should work without authentication
-                """)
-            
             gallery = gr.Gallery(
                 value=create_gallery_data(),
                 label="Available Models",
@@ -1012,7 +971,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
 
         # Image output area
         result = gr.Image(label="Generated Image", elem_classes=["gr-image"])
-        status_text = gr.Textbox(label="Status", interactive=False, value="Please select a model from the gallery above to start")
+        status_text = gr.Textbox(label="Status", interactive=False)
 
         with gr.Accordion("Advanced Settings", open=False, elem_classes=["gr-accordion"]):
             negative_prompt = gr.Text(
