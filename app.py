@@ -68,18 +68,22 @@ MODEL_LIST = [
     ("votepurchase/novaFurryXL_illustriousV7b", "H9.png")
 ]
 
-# Alternative fallback models (public models known to work)
-FALLBACK_MODELS = [
-    "stabilityai/stable-diffusion-xl-base-1.0",
-    "runwayml/stable-diffusion-v1-5",
-]
-
 # ------------------------------------------------------------
 # GLOBAL PIPELINE VARIABLE
 # ------------------------------------------------------------
 pipe = None
 compel = None
 current_model_id = None
+
+# Optional: Try to preload first model
+PRELOAD_MODEL = os.getenv("PRELOAD_MODEL", "false").lower() == "true"
+if PRELOAD_MODEL:
+    try:
+        print("[INFO] Preloading first model...")
+        from app import load_model  # Import after definition
+        load_model(MODEL_LIST[0][0])
+    except Exception as e:
+        print(f"[WARNING] Failed to preload model: {str(e)}")
 
 # ------------------------------------------------------------
 # LOAD MODEL FUNCTION
@@ -106,6 +110,12 @@ def load_model(model_id):
         model_lower = model_id.lower()
         is_sdxl = any(pattern in model_lower for pattern in ['xl', 'sdxl', 'pony'])
         
+        # Special handling for specific models known to be SDXL
+        sdxl_models = ['waiREALMIX', 'waiREALCN', 'AnythingXL', 'novaFurryXL']
+        if any(m in model_id for m in sdxl_models):
+            is_sdxl = True
+            print(f"[INFO] {model_id} detected - treating as SDXL model")
+        
         # Choose appropriate pipeline class
         PipelineClass = StableDiffusionXLPipeline if is_sdxl else StableDiffusionPipeline
         
@@ -113,17 +123,17 @@ def load_model(model_id):
         
         # Try different loading strategies
         try:
-            # First attempt with all options
+            # First attempt with all options (matching example code exactly)
             pipe = PipelineClass.from_pretrained(
                 model_id,
                 torch_dtype=torch.float16,
-                variant="fp16" if is_sdxl else None,
-                use_safetensors=True,
+                variant="fp16",  # Explicitly use fp16 variant like example
+                use_safetensors=True,  # Use safetensors if available
             )
         except Exception as e1:
             print(f"[WARNING] First attempt failed: {str(e1)}")
             try:
-                # Second attempt without variant
+                # Second attempt without variant (for non-SDXL models)
                 pipe = PipelineClass.from_pretrained(
                     model_id,
                     torch_dtype=torch.float16,
@@ -139,44 +149,27 @@ def load_model(model_id):
                     )
                 except Exception as e3:
                     print(f"[ERROR] All attempts failed for {model_id}")
-                    
-                    # Try fallback models
-                    fallback_models = ["stabilityai/stable-diffusion-xl-base-1.0", "runwayml/stable-diffusion-v1-5"]
-                    for fallback in fallback_models:
-                        try:
-                            print(f"[INFO] Trying fallback model: {fallback}")
-                            fb_is_sdxl = "xl" in fallback.lower()
-                            FallbackPipeline = StableDiffusionXLPipeline if fb_is_sdxl else StableDiffusionPipeline
-                            pipe = FallbackPipeline.from_pretrained(
-                                fallback,
-                                torch_dtype=torch.float16,
-                                use_safetensors=True,
-                            )
-                            model_id = fallback  # Update model_id to fallback
-                            is_sdxl = fb_is_sdxl
-                            print(f"[SUCCESS] Loaded fallback model: {fallback}")
-                            break
-                        except:
-                            continue
-                    
-                    if pipe is None:
-                        raise Exception("Failed to load any model")
+                    raise Exception(f"Failed to load model {model_id}: {str(e3)}")
         
         pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
         pipe.to(device)
         
-        # Force all components to use float16
-        if is_sdxl:
-            for component in ['text_encoder', 'text_encoder_2', 'vae', 'unet']:
-                if hasattr(pipe, component) and getattr(pipe, component) is not None:
-                    getattr(pipe, component).to(torch.float16)
-        else:
-            for component in ['text_encoder', 'vae', 'unet']:
-                if hasattr(pipe, component) and getattr(pipe, component) is not None:
-                    getattr(pipe, component).to(torch.float16)
+        # Force all components to use float16 - CRITICAL for quality (exactly like example)
+        pipe.text_encoder.to(torch.float16)
+        if hasattr(pipe, 'text_encoder_2') and pipe.text_encoder_2 is not None:
+            pipe.text_encoder_2.to(torch.float16)
+        pipe.vae.to(torch.float16)
+        pipe.unet.to(torch.float16)
+        
+        # Optional: Enable memory efficient attention
+        try:
+            pipe.enable_xformers_memory_efficient_attention()
+            print("[INFO] Enabled xformers memory efficient attention")
+        except:
+            print("[INFO] xformers not available, using default attention")
         
         # Initialize Compel for long prompt processing if available and model is SDXL
-        if COMPEL_AVAILABLE and is_sdxl:
+        if COMPEL_AVAILABLE and is_sdxl and hasattr(pipe, 'text_encoder_2'):
             try:
                 from compel import Compel, ReturnedEmbeddingsType
                 compel = Compel(
@@ -190,10 +183,21 @@ def load_model(model_id):
             except Exception as e:
                 print(f"[WARNING] Failed to initialize Compel: {str(e)}")
                 compel = None
+        elif COMPEL_AVAILABLE and not is_sdxl:
+            # For SD1.5 models
+            try:
+                from compel import Compel
+                compel = Compel(
+                    tokenizer=pipe.tokenizer,
+                    text_encoder=pipe.text_encoder,
+                    truncate_long_prompts=False
+                )
+                print("[INFO] Compel initialized successfully for SD1.5")
+            except Exception as e:
+                print(f"[WARNING] Failed to initialize Compel for SD1.5: {str(e)}")
+                compel = None
         else:
             compel = None
-            if not is_sdxl:
-                print("[INFO] Compel not initialized (SD1.5 model)")
         
         current_model_id = model_id
         print(f"[INFO] Model {model_id} loaded successfully")
@@ -505,14 +509,22 @@ def generate_prompts(theme):
 # ------------------------------------------------------------
 def process_long_prompt(prompt, negative_prompt=""):
     """Simple long prompt processing using Compel"""
-    global compel
+    global compel, pipe
     
     if not COMPEL_AVAILABLE or compel is None:
         return None, None
     
     try:
-        conditioning, pooled = compel([prompt, negative_prompt])
-        return conditioning, pooled
+        # Check if SDXL or SD1.5
+        if hasattr(pipe, 'text_encoder_2'):
+            # SDXL
+            conditioning, pooled = compel([prompt, negative_prompt])
+            return conditioning, pooled
+        else:
+            # SD1.5
+            prompt_embeds = compel(prompt)
+            negative_prompt_embeds = compel(negative_prompt)
+            return [prompt_embeds, negative_prompt_embeds], None
     except Exception as e:
         print(f"Long prompt processing failed: {e}, falling back to standard processing")
         return None, None
@@ -522,7 +534,7 @@ def process_long_prompt(prompt, negative_prompt=""):
 # SDXL INFERENCE WRAPPER
 # ------------------------------------------------------------
 MAX_SEED = np.iinfo(np.int32).max
-MAX_IMAGE_SIZE = 1216
+MAX_IMAGE_SIZE = 1216  # Match example code
 
 @spaces.GPU
 def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance_scale, num_inference_steps, selected_model_index):
@@ -709,17 +721,31 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
             conditioning, pooled = process_long_prompt(prompt, negative_prompt)
             
             if conditioning is not None:
-                output_image = pipe(
-                    prompt_embeds=conditioning[0:1],
-                    pooled_prompt_embeds=pooled[0:1],
-                    negative_prompt_embeds=conditioning[1:2],
-                    negative_pooled_prompt_embeds=pooled[1:2],
-                    guidance_scale=guidance_scale,
-                    num_inference_steps=num_inference_steps,
-                    width=width,
-                    height=height,
-                    generator=generator
-                ).images[0]
+                # Check if SDXL or SD1.5
+                if pooled is not None:
+                    # SDXL
+                    output_image = pipe(
+                        prompt_embeds=conditioning[0:1],
+                        pooled_prompt_embeds=pooled[0:1],
+                        negative_prompt_embeds=conditioning[1:2],
+                        negative_pooled_prompt_embeds=pooled[1:2],
+                        guidance_scale=guidance_scale,
+                        num_inference_steps=num_inference_steps,
+                        width=width,
+                        height=height,
+                        generator=generator
+                    ).images[0]
+                else:
+                    # SD1.5
+                    output_image = pipe(
+                        prompt_embeds=conditioning[0],
+                        negative_prompt_embeds=conditioning[1],
+                        guidance_scale=guidance_scale,
+                        num_inference_steps=num_inference_steps,
+                        width=width,
+                        height=height,
+                        generator=generator
+                    ).images[0]
                 return output_image, seed, f"Image generated with {model_id} (long prompt mode)"
         
         # Fall back to standard processing
@@ -989,7 +1015,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 height = gr.Slider(label="Height", minimum=256, maximum=MAX_IMAGE_SIZE, step=32, value=1024)
 
             with gr.Row():
-                guidance_scale = gr.Slider(label="Guidance scale", minimum=0.0, maximum=20.0, step=0.1, value=7)
+                guidance_scale = gr.Slider(label="Guidance scale", minimum=0.0, maximum=20.0, step=0.1, value=7.0)
                 num_inference_steps = gr.Slider(label="Inference steps", minimum=1, maximum=28, step=1, value=28)
 
     # Define a function to store the generated image in state
