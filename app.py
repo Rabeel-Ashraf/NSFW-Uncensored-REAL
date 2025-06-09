@@ -1,3 +1,8 @@
+# ------------------------------------------------------------
+# REQUIRED PACKAGES:
+# pip install spaces gradio numpy pillow diffusers transformers torch compel cohere huggingface_hub
+# ------------------------------------------------------------
+
 import os
 import spaces
 import gradio as gr
@@ -10,6 +15,7 @@ from transformers import pipeline as transformers_pipeline
 import re
 from cohere import ClientV2  # Changed from HuggingFace to Cohere
 from huggingface_hub import login  # For accessing private models
+from compel import Compel, ReturnedEmbeddingsType  # For long prompt processing
 
 # ------------------------------------------------------------
 # HUGGINGFACE AUTHENTICATION (if needed for private models)
@@ -46,13 +52,23 @@ MODEL_LIST = [
 # GLOBAL PIPELINE VARIABLE
 # ------------------------------------------------------------
 pipe = None
+compel = None
 current_model_id = None
+
+# Try to load a default model at startup
+try:
+    DEFAULT_MODEL_INDEX = 0
+    DEFAULT_MODEL = MODEL_LIST[DEFAULT_MODEL_INDEX][0]
+    print(f"[INFO] Attempting to load default model: {DEFAULT_MODEL}")
+    load_model(DEFAULT_MODEL)
+except Exception as e:
+    print(f"[WARNING] Failed to load default model at startup: {str(e)}")
 
 # ------------------------------------------------------------
 # LOAD MODEL FUNCTION
 # ------------------------------------------------------------
 def load_model(model_id):
-    global pipe, current_model_id
+    global pipe, compel, current_model_id
     
     # Skip if model is already loaded
     if current_model_id == model_id:
@@ -64,39 +80,40 @@ def load_model(model_id):
         # Clear previous pipeline from memory
         if pipe is not None:
             del pipe
+            if compel is not None:
+                del compel
             torch.cuda.empty_cache()
         
-        # Try to load the model
-        try:
-            pipe = StableDiffusionXLPipeline.from_pretrained(
-                model_id,
-                torch_dtype=torch.float16,
-                variant="fp16",
-                use_safetensors=True,
-            )
-        except Exception as e:
-            print(f"[WARNING] Failed to load {model_id}, trying without variant...")
-            # Try without variant specification
-            try:
-                pipe = StableDiffusionXLPipeline.from_pretrained(
-                    model_id,
-                    torch_dtype=torch.float16,
-                    use_safetensors=True,
-                )
-            except:
-                # If still fails, try with different settings
-                pipe = StableDiffusionXLPipeline.from_pretrained(
-                    model_id,
-                    torch_dtype=torch.float16,
-                )
+        # Load the model with proper settings
+        pipe = StableDiffusionXLPipeline.from_pretrained(
+            model_id,
+            torch_dtype=torch.float16,
+            variant="fp16",
+            use_safetensors=True,
+        )
         
         pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
         pipe.to(device)
         
-        # Force important sub-modules to fp16 for VRAM efficiency
-        for attr_name in ['text_encoder', 'text_encoder_2', 'vae', 'unet']:
-            if hasattr(pipe, attr_name):
-                getattr(pipe, attr_name).to(torch.float16)
+        # Force all components to use float16
+        pipe.text_encoder.to(torch.float16)
+        pipe.text_encoder_2.to(torch.float16)
+        pipe.vae.to(torch.float16)
+        pipe.unet.to(torch.float16)
+        
+        # Initialize Compel for long prompt processing
+        try:
+            compel = Compel(
+                tokenizer=[pipe.tokenizer, pipe.tokenizer_2],
+                text_encoder=[pipe.text_encoder, pipe.text_encoder_2],
+                returned_embeddings_type=ReturnedEmbeddingsType.PENULTIMATE_HIDDEN_STATES_NON_NORMALIZED,
+                requires_pooled=[False, True],
+                truncate_long_prompts=False
+            )
+            print("[INFO] Compel initialized successfully")
+        except Exception as e:
+            print(f"[WARNING] Failed to initialize Compel: {str(e)}")
+            compel = None
         
         current_model_id = model_id
         print(f"[INFO] Model {model_id} loaded successfully")
@@ -104,6 +121,8 @@ def load_model(model_id):
         
     except Exception as e:
         print(f"[ERROR] Failed to load model {model_id}: {str(e)}")
+        import traceback
+        traceback.print_exc()
         return f"Error loading model: {str(e)}"
 
 # ------------------------------------------------------------
@@ -402,6 +421,24 @@ def generate_prompts(theme):
 
 
 # ------------------------------------------------------------
+# LONG PROMPT PROCESSING
+# ------------------------------------------------------------
+def process_long_prompt(prompt, negative_prompt=""):
+    """Simple long prompt processing using Compel"""
+    global compel
+    
+    if compel is None:
+        return None, None
+    
+    try:
+        conditioning, pooled = compel([prompt, negative_prompt])
+        return conditioning, pooled
+    except Exception as e:
+        print(f"Long prompt processing failed: {e}, falling back to standard processing")
+        return None, None
+
+
+# ------------------------------------------------------------
 # SDXL INFERENCE WRAPPER
 # ------------------------------------------------------------
 MAX_SEED = np.iinfo(np.int32).max
@@ -412,7 +449,7 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     """
     중요: 프롬프트 텍스트에 한글이나 다른 비영어 문자가 있으면 반드시 영어로 번역해야 합니다.
     """
-    global pipe
+    global pipe, compel
     
     # Check if model needs to be loaded
     if selected_model_index is None:
@@ -574,8 +611,8 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     print(f"[INFO] 최종 사용될 네거티브 프롬프트: '{negative_prompt}'")
     print(f"[INFO] Using model: {model_id}")
 
-    if len(prompt.split()) > 60:
-        print("[WARN] Prompt >60 words — CLIP may truncate it.")
+    # Check if long prompt processing is needed
+    use_long_prompt = len(prompt.split()) > 60 or len(prompt) > 300
 
     if randomize_seed:
         seed = random.randint(0, MAX_SEED)
@@ -583,6 +620,26 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
     generator = torch.Generator(device=device).manual_seed(seed)
 
     try:
+        # Try long prompt processing first if prompt is long
+        if use_long_prompt and compel is not None:
+            print("[INFO] Using long prompt processing...")
+            conditioning, pooled = process_long_prompt(prompt, negative_prompt)
+            
+            if conditioning is not None:
+                output_image = pipe(
+                    prompt_embeds=conditioning[0:1],
+                    pooled_prompt_embeds=pooled[0:1],
+                    negative_prompt_embeds=conditioning[1:2],
+                    negative_pooled_prompt_embeds=pooled[1:2],
+                    guidance_scale=guidance_scale,
+                    num_inference_steps=num_inference_steps,
+                    width=width,
+                    height=height,
+                    generator=generator
+                ).images[0]
+                return output_image, seed, f"Image generated with {model_id} (long prompt mode)"
+        
+        # Fall back to standard processing
         output_image = pipe(
             prompt=prompt,
             negative_prompt=negative_prompt,
@@ -595,7 +652,14 @@ def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance
         return output_image, seed, f"Image generated with {model_id}"
     except RuntimeError as e:
         print(f"[ERROR] Diffusion failed → {e}")
+        import traceback
+        traceback.print_exc()
         return Image.new("RGB", (width, height), color=(0, 0, 0)), seed, f"Generation error: {str(e)}"
+    except Exception as e:
+        print(f"[ERROR] Unexpected error → {e}")
+        import traceback
+        traceback.print_exc()
+        return Image.new("RGB", (width, height), color=(50, 50, 50)), seed, f"Unexpected error: {str(e)}"
 
 # Function to select a random example prompt
 def get_random_prompt():
@@ -780,7 +844,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
     # Create state variables to store the current image and selected model
     current_image = gr.State(None)
     current_seed = gr.State(0)
-    selected_model_index = gr.State(None)
+    selected_model_index = gr.State(0)  # Default to first model
 
     with gr.Column(elem_id="col-container", elem_classes=["container", "panel"]):
         # Model selection section
@@ -797,7 +861,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 height="400px",
                 preview=False
             )
-            selected_model_display = gr.Markdown("No model selected", elem_id="selected-model-display")
+            selected_model_display = gr.Markdown(f"Selected Model: {MODEL_LIST[0][0]}", elem_id="selected-model-display")
         
         # Add keyword input and boost button
         with gr.Row():
@@ -817,7 +881,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 elem_id="prompt-box",
                 show_label=True,
                 max_lines=3,  # Increased to 3 lines (3x original)
-                placeholder="Enter your prompt in any language (Korean, English, Japanese, etc.)",
+                placeholder="Enter your prompt in any language (Korean, English, Japanese, etc.) - long prompts are automatically supported",
             )
             run_button = gr.Button("Generate", scale=0)
 
@@ -830,7 +894,7 @@ with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
                 label="Negative prompt",
                 max_lines=1,
                 placeholder="Enter a negative prompt in any language",
-                value="text, talk bubble, low quality, watermark, signature",
+                value="nsfw, (low quality, worst quality:1.2), very displeasing, 3d, watermark, signature, ugly, poorly drawn",
             )
 
             seed = gr.Slider(label="Seed", minimum=0, maximum=MAX_SEED, step=1, value=0)
