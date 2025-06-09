@@ -6,3 +6,4 @@ transformers
 xformers
 sentencepiece
 cohere
+streamlit
