@@ -12,456 +12,368 @@ from PIL import Image
 import random
 from diffusers import StableDiffusionXLPipeline, StableDiffusionPipeline, EulerAncestralDiscreteScheduler
 import torch
-from transformers import pipeline as transformers_pipeline
 import re
-from cohere import ClientV2  # Changed from HuggingFace to Cohere
+from cohere import ClientV2  # Using Cohere for LLM functions
 from huggingface_hub import login  # For accessing private models
 
-# Try to import compel for long prompt processing
+# Optional long‑prompt helper
 try:
     from compel import Compel, ReturnedEmbeddingsType
     COMPEL_AVAILABLE = True
-    print("[INFO] Compel library found - long prompt support enabled")
+    print("[INFO] Compel detected – long‑prompt support on")
 except ImportError:
     COMPEL_AVAILABLE = False
-    print("[WARNING] Compel library not found - long prompts may be truncated")
-    print("[INFO] To enable long prompt support, install: pip install compel")
+    print("[INFO] Compel not found – prompts > 60 words may truncate")
 
 # ------------------------------------------------------------
-# HUGGINGFACE AUTHENTICATION (if needed for private models)
+# AUTH
 # ------------------------------------------------------------
 
-hf_token = os.getenv("HF_TOKEN")
-if hf_token:
+auth_token = os.getenv("HF_TOKEN")
+if auth_token:
     try:
-        login(token=hf_token)
-        print("[INFO] Authenticated with HuggingFace Hub")
+        login(token=auth_token)
+        print("[INFO] HuggingFace hub authenticated")
     except Exception as e:
-        print(f"[WARNING] HuggingFace authentication failed: {str(e)}")
-
-print("=" * 50)
-print("NSFW Multi-Model Image Generator")
-print("=" * 50)
-print("Required packages:")
-print("pip install spaces gradio numpy pillow diffusers transformers torch cohere huggingface_hub")
-print("Optional for long prompt support:")
-print("pip install compel")
-print("=" * 50)
+        print(f"[WARNING] HuggingFace auth failed → {e}")
 
 # ------------------------------------------------------------
-# DEVICE SETUP
+# DEVICE
 # ------------------------------------------------------------
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-print(f"[INFO] Using device: {device}")
+print(f"[INFO] Running on {device}")
 
 # ------------------------------------------------------------
-# MODEL LIST – Only the first model retained as requested
+# MODELS (only 1 kept, per user request)
 # ------------------------------------------------------------
 
 MODEL_LIST = [
     ("votepurchase/votepurchase-waiREALMIX_v70", "H1.png"),
 ]
 
-# Known working alternatives (from original code)
 MODEL_ALTERNATIVES = {
     "votepurchase/votepurchase-waiREALMIX_v70": "votepurchase/waiREALMIX_v11",
 }
 
-# Public fallback models
 FALLBACK_MODELS = [
     "stabilityai/stable-diffusion-xl-base-1.0",
     "runwayml/stable-diffusion-v1-5",
 ]
 
-# ------------------------------------------------------------
-# GLOBAL PIPELINE VARIABLE
-# ------------------------------------------------------------
-
 pipe = None
 compel = None
 current_model_id = None
 
-# Optional: Try to preload first model
-PRELOAD_MODEL = os.getenv("PRELOAD_MODEL", "false").lower() == "true"
-if PRELOAD_MODEL:
+# ------------------------------------------------------------
+# LLM / Cohere
+# ------------------------------------------------------------
+
+cohere_api = os.getenv("COH_API")
+if cohere_api:
     try:
-        print("[INFO] Preloading first model...")
-        from app import load_model  # Import after definition
-        load_model(MODEL_LIST[0][0])
+        coh_client = ClientV2(api_key=cohere_api)
+        print("[INFO] Cohere client ready")
     except Exception as e:
-        print(f"[WARNING] Failed to preload model: {str(e)}")
+        coh_client = None
+        print(f"[WARNING] Cohere init failed → {e}")
+else:
+    coh_client = None
+    print("[WARNING] COH_API not set – boost / translation disabled")
 
 # ------------------------------------------------------------
-# LOAD MODEL FUNCTION (unchanged apart from using MODEL_LIST)
+# Helpers – language detection / translation / prompt generation
+# ------------------------------------------------------------
+
+non_eng_re = re.compile(r"[\uac00-\ud7a3\u3040-\u30ff\u4e00-\u9fff]+")
+
+def is_non_english(txt: str) -> bool:
+    return bool(non_eng_re.search(txt))
+
+
+def translate_with_cohere(txt: str) -> str:
+    """Translate to English if needed (returns original if LLM unavailable)."""
+    if not is_non_english(txt) or coh_client is None:
+        return txt
+    try:
+        rsp = coh_client.chat(
+            model="command-r-plus-08-2024",
+            messages=[
+                {"role": "system", "content": [{"type": "text", "text": "Translate to English. Output the translation only."}]},
+                {"role": "user", "content": [{"type": "text", "text": txt}]},
+            ],
+            temperature=0.1,
+        )
+        return rsp.text.strip()
+    except Exception as e:
+        print(f"[WARN] Translation failed → {e}")
+        return txt
+
+# Example prompts for RANDOM
+prompt_examples = [
+    "Moody mature anime scene of two lovers fuck under neon rain, sensual atmosphere",
+    "A girl in school uniform having her skirt pulled up by a boy, and then being fucked",
+    "Soft focus close‑up, wet lips parted as her roommate pleasures her between the thighs",
+    "Dominant woman in leather corset sits on throne, submissive kneeling and worshipping her with tongue",
+]
+
+
+def generate_prompts(theme: str) -> str:
+    """Return one explicit English prompt using Cohere; falls back to theme."""
+    if coh_client is None:
+        return theme
+
+    theme_en = translate_with_cohere(theme)
+    sys_prompt = (
+        "You create ONE vivid, explicit image‑generation prompt (1‑3 sentences). "
+        "Use descriptive, uncensored sexual language. Answer ONLY the prompt text." )
+    try:
+        rsp = coh_client.chat(
+            model="command-r-plus-08-2024",
+            messages=[
+                {"role": "system", "content": [{"type": "text", "text": sys_prompt}]},
+                {"role": "user", "content": [{"type": "text", "text": theme_en}]},
+            ],
+            temperature=0.8,
+        )
+        out = rsp.text.strip()
+        # Ensure English
+        if is_non_english(out):
+            out = translate_with_cohere(out)
+        return out
+    except Exception as e:
+        print(f"[WARN] generate_prompts failed → {e}")
+        return theme_en
+
+
+def boost_prompt(keyword: str):
+    if not keyword.strip():
+        return "Enter a keyword first"
+    return generate_prompts(keyword)
+
+
+def get_random_prompt():
+    return random.choice(prompt_examples)
+
+# ------------------------------------------------------------
+# Model loader
 # ------------------------------------------------------------
 
 def load_model(model_id):
-    """Loads the selected model and handles fall‑back logic."""
     global pipe, compel, current_model_id
-
-    # Skip if model is already loaded
     if current_model_id == model_id:
-        return f"Model {model_id} is already loaded"
+        return "Already loaded"
 
+    # Clear
+    if pipe is not None:
+        del pipe
+        if compel is not None:
+            del compel
+            compel = None
+        torch.cuda.empty_cache()
+
+    # Detect XL
+    is_xl = any(tok in model_id.lower() for tok in ["xl", "sdxl", "pony", "wairealmix"])
+    Pipeline = StableDiffusionXLPipeline if is_xl else StableDiffusionPipeline
     try:
-        print(f"[INFO] Loading model: {model_id}")
+        pipe = Pipeline.from_pretrained(
+            model_id,
+            torch_dtype=torch.float16,
+            variant="fp16" if is_xl else None,
+            use_safetensors=True,
+        )
+    except Exception:
+        # try alternative or fallback
+        alt = MODEL_ALTERNATIVES.get(model_id)
+        candidates = [alt] if alt else []
+        candidates += FALLBACK_MODELS
+        for cand in candidates:
+            if cand is None:
+                continue
+            try:
+                is_xl = "xl" in cand.lower()
+                Pipe2 = StableDiffusionXLPipeline if is_xl else StableDiffusionPipeline
+                pipe = Pipe2.from_pretrained(cand, torch_dtype=torch.float16, use_safetensors=True)
+                model_id = cand
+                break
+            except Exception:
+                pipe = None
+        if pipe is None:
+            raise RuntimeError("No model could be loaded")
 
-        # Clear previous pipeline from memory
-        if pipe is not None:
-            del pipe
-            if compel is not None:
-                del compel
-                compel = None
-            torch.cuda.empty_cache()
+    # Scheduler and device
+    pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
+    pipe.to(device)
 
-        # Determine if model is SDXL based on name patterns
-        model_lower = model_id.lower()
-        is_sdxl = any(pattern in model_lower for pattern in ["xl", "sdxl", "pony"])
+    # fp16 everywhere
+    pipe.text_encoder.to(torch.float16)
+    if hasattr(pipe, "text_encoder_2") and pipe.text_encoder_2 is not None:
+        pipe.text_encoder_2.to(torch.float16)
+    pipe.vae.to(torch.float16)
+    pipe.unet.to(torch.float16)
 
-        # Special handling for specific models known to be SDXL
-        sdxl_models = ["waiREALMIX", "waiREALCN", "AnythingXL", "novaFurryXL"]
-        if any(m in model_id for m in sdxl_models):
-            is_sdxl = True
-            print(f"[INFO] {model_id} detected - treating as SDXL model")
+    # xformers
+    try:
+        pipe.enable_xformers_memory_efficient_attention()
+    except Exception:
+        pass
 
-        # Choose appropriate pipeline class
-        PipelineClass = StableDiffusionXLPipeline if is_sdxl else StableDiffusionPipeline
-
-        print(f"[INFO] Using {'SDXL' if is_sdxl else 'SD1.5'} pipeline for {model_id}")
-
-        # Debug: Print full model path
-        print(f"[DEBUG] Attempting to load from HuggingFace Hub: {model_id}")
-        print(f"[DEBUG] HF_TOKEN available: {'Yes' if os.getenv('HF_TOKEN') else 'No'}")
-
-        # Try different loading strategies
+    # Compel
+    if COMPEL_AVAILABLE and hasattr(pipe, "tokenizer"):
         try:
-            pipe = PipelineClass.from_pretrained(
-                model_id,
-                torch_dtype=torch.float16,
-                variant="fp16",  # Explicitly use fp16 variant like example
-                use_safetensors=True,
+            if hasattr(pipe, "tokenizer_2"):
+                compel_tok = [pipe.tokenizer, pipe.tokenizer_2]
+                compel_enc = [pipe.text_encoder, pipe.text_encoder_2]
+                compel_requires = [False, True]
+            else:
+                compel_tok = pipe.tokenizer
+                compel_enc = pipe.text_encoder
+                compel_requires = None
+            global compel
+            compel = Compel(
+                tokenizer=compel_tok,
+                text_encoder=compel_enc,
+                returned_embeddings_type=ReturnedEmbeddingsType.PENULTIMATE_HIDDEN_STATES_NON_NORMALIZED,
+                requires_pooled=compel_requires,
+                truncate_long_prompts=False,
             )
-        except Exception as e1:
-            print(f"[WARNING] First attempt failed: {str(e1)}")
-            try:
-                pipe = PipelineClass.from_pretrained(
-                    model_id,
-                    torch_dtype=torch.float16,
-                    use_safetensors=True,
-                )
-            except Exception as e2:
-                print(f"[WARNING] Second attempt failed: {str(e2)}")
-                try:
-                    pipe = PipelineClass.from_pretrained(
-                        model_id,
-                        torch_dtype=torch.float16,
-                    )
-                except Exception as e3:
-                    print(f"[ERROR] All attempts failed for {model_id}")
-
-                    # Try alternative model if available
-                    if model_id in MODEL_ALTERNATIVES:
-                        alt_model = MODEL_ALTERNATIVES[model_id]
-                        print(f"[INFO] Trying alternative model: {alt_model}")
-                        try:
-                            alt_is_sdxl = any(p in alt_model.lower() for p in ["xl", "sdxl", "pony"]) or "waiREALMIX" in alt_model
-                            AltPipelineClass = StableDiffusionXLPipeline if alt_is_sdxl else StableDiffusionPipeline
-
-                            pipe = AltPipelineClass.from_pretrained(
-                                alt_model,
-                                torch_dtype=torch.float16,
-                                variant="fp16" if alt_is_sdxl else None,
-                                use_safetensors=True,
-                            )
-                            model_id = alt_model  # Update to successful alternative
-                            is_sdxl = alt_is_sdxl
-                            print(f"[SUCCESS] Loaded alternative model: {alt_model}")
-                        except Exception as alt_e:
-                            print(f"[ERROR] Alternative model also failed: {str(alt_e)}")
-                            # Try public fallback
-                            for fallback in FALLBACK_MODELS:
-                                try:
-                                    print(f"[INFO] Trying fallback model: {fallback}")
-                                    fb_is_sdxl = "xl" in fallback.lower()
-                                    FallbackPipeline = StableDiffusionXLPipeline if fb_is_sdxl else StableDiffusionPipeline
-                                    pipe = FallbackPipeline.from_pretrained(
-                                        fallback,
-                                        torch_dtype=torch.float16,
-                                        use_safetensors=True,
-                                    )
-                                    model_id = fallback
-                                    is_sdxl = fb_is_sdxl
-                                    print(f"[SUCCESS] Loaded fallback model: {fallback}")
-                                    break
-                                except Exception:
-                                    continue
-
-                            if pipe is None:
-                                raise Exception("Failed to load model, alternative, and fallbacks")
-                    else:
-                        for fallback in FALLBACK_MODELS:
-                            try:
-                                print(f"[INFO] Trying fallback model: {fallback}")
-                                fb_is_sdxl = "xl" in fallback.lower()
-                                FallbackPipeline = StableDiffusionXLPipeline if fb_is_sdxl else StableDiffusionPipeline
-                                pipe = FallbackPipeline.from_pretrained(
-                                    fallback,
-                                    torch_dtype=torch.float16,
-                                    use_safetensors=True,
-                                )
-                                model_id = fallback
-                                is_sdxl = fb_is_sdxl
-                                print(f"[SUCCESS] Loaded fallback model: {fallback}")
-                                break
-                            except Exception:
-                                continue
-
-                        if pipe is None:
-                            raise Exception(f"Failed to load model {model_id} and all fallbacks")
-
-        pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
-        pipe.to(device)
-
-        # Force all components to use float16 - CRITICAL for quality
-        pipe.text_encoder.to(torch.float16)
-        if hasattr(pipe, "text_encoder_2") and pipe.text_encoder_2 is not None:
-            pipe.text_encoder_2.to(torch.float16)
-        pipe.vae.to(torch.float16)
-        pipe.unet.to(torch.float16)
-
-        # Optional: Enable memory‑efficient attention
-        try:
-            pipe.enable_xformers_memory_efficient_attention()
-            print("[INFO] Enabled xformers memory efficient attention")
         except Exception:
-            print("[INFO] xformers not available, using default attention")
-
-        # Initialize Compel for long prompt processing if available and model is SDXL
-        if COMPEL_AVAILABLE and is_sdxl and hasattr(pipe, "text_encoder_2"):
-            try:
-                compel = Compel(
-                    tokenizer=[pipe.tokenizer, pipe.tokenizer_2],
-                    text_encoder=[pipe.text_encoder, pipe.text_encoder_2],
-                    returned_embeddings_type=ReturnedEmbeddingsType.PENULTIMATE_HIDDEN_STATES_NON_NORMALIZED,
-                    requires_pooled=[False, True],
-                    truncate_long_prompts=False,
-                )
-                print("[INFO] Compel initialized successfully")
-            except Exception as e:
-                print(f"[WARNING] Failed to initialize Compel: {str(e)}")
-                compel = None
-        elif COMPEL_AVAILABLE and not is_sdxl:
-            try:
-                compel = Compel(
-                    tokenizer=pipe.tokenizer,
-                    text_encoder=pipe.text_encoder,
-                    truncate_long_prompts=False,
-                )
-                print("[INFO] Compel initialized successfully for SD1.5")
-            except Exception as e:
-                print(f"[WARNING] Failed to initialize Compel for SD1.5: {str(e)}")
-                compel = None
-        else:
             compel = None
 
-        current_model_id = model_id
-        print(f"[INFO] Model {model_id} loaded successfully")
-        return f"Model loaded: {model_id}"
-
-    except Exception as e:
-        print(f"[ERROR] Failed to load model {model_id}: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        return f"Error loading model: {str(e)}"
+    current_model_id = model_id
+    return "Loaded " + model_id
 
 # ------------------------------------------------------------
-# INITIALIZE COHERE CLIENT FOR TRANSLATIONS AND PROMPT GENERATION (unchanged)
-# ------------------------------------------------------------
-
-coh_api_key = os.getenv("COH_API")
-if not coh_api_key:
-    print("[WARNING] COH_API environment variable not found. LLM features will not work.")
-    coh_client = None
-else:
-    try:
-        coh_client = ClientV2(api_key=coh_api_key)
-        print("[INFO] Cohere client initialized successfully.")
-    except Exception as e:
-        print(f"[ERROR] Failed to initialize Cohere client: {str(e)}")
-        coh_client = None
-
-# ------------------------------------------------------------
-# REGEX HELPERS (unchanged)
-# ------------------------------------------------------------
-
-non_english_regex = re.compile(r"[\uac00-\ud7a3\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
-
-# ... (translation, prompt generation, and other helper functions remain the same and are omitted for brevity) ...
-
-# ------------------------------------------------------------
-# SDXL INFERENCE WRAPPER – modified to return list for Gallery
+# Inference
 # ------------------------------------------------------------
 
 MAX_SEED = np.iinfo(np.int32).max
-MAX_IMAGE_SIZE = 1216  # Match example code
+MAX_IMAGE_SIZE = 1216
 
 @spaces.GPU
-def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance_scale, num_inference_steps, selected_model_index):
-    """Runs the diffusion model and returns the generated image inside a list for Gallery."""
-    global pipe, compel
+def infer(prompt, negative_prompt, seed, randomize_seed, width, height, guidance_scale, steps, model_index):
+    if model_index is None:
+        img = Image.new("RGB", (512, 512), color=(120, 120, 120))
+        return [img], seed, "Select a model first"
 
-    if selected_model_index is None:
-        return [Image.new("RGB", (512, 512), color=(100, 100, 100))], seed, "Please select a model first"
+    model_id = MODEL_LIST[model_index][0]
+    try:
+        load_model(model_id)
+    except Exception as e:
+        img = Image.new("RGB", (512, 512), color=(0, 0, 0))
+        return [img], seed, f"Model load error: {e}"
 
-    model_id = MODEL_LIST[selected_model_index][0]
-
-    # Load model if not already loaded
-    if pipe is None or current_model_id != model_id:
-        load_status = load_model(model_id)
-        if "Error" in load_status:
-            error_img = Image.new("RGB", (512, 512), color=(100, 100, 100))
-            return [error_img], seed, load_status
-
-    # (Prompt translation and processing logic remains unchanged)
-    # For brevity, assume 'prompt' and 'negative_prompt' are ready to use here.
+    prompt = translate_with_cohere(prompt)
+    negative_prompt = translate_with_cohere(negative_prompt)
 
     if randomize_seed:
         seed = random.randint(0, MAX_SEED)
-
-    generator = torch.Generator(device=device).manual_seed(seed)
+    gen = torch.Generator(device=device).manual_seed(seed)
 
     try:
-        output_image = pipe(
+        img = pipe(
             prompt=prompt,
             negative_prompt=negative_prompt,
             guidance_scale=guidance_scale,
-            num_inference_steps=num_inference_steps,
+            num_inference_steps=steps,
             width=width,
             height=height,
-            generator=generator,
+            generator=gen,
         ).images[0]
-        return [output_image], seed, f"Image generated with {model_id}"
-
+        return [img], seed, f"Generated with {model_id}"
     except Exception as e:
-        print(f"[ERROR] Generation failed: {e}")
-        import traceback
-        traceback.print_exc()
-        error_img = Image.new("RGB", (width, height), color=(0, 0, 0))
-        return [error_img], seed, f"Generation error: {str(e)}"
+        print("[ERR] Generation failed", e)
+        img = Image.new("RGB", (width, height), color=(0, 0, 0))
+        return [img], seed, f"Generation error: {e}"
 
 # ------------------------------------------------------------
-# UI LAYOUT + THEME – gallery output receives generated images
+# UI
 # ------------------------------------------------------------
 
 css = """
-/* (CSS remains unchanged from original) */
+/* Keeping original fancy CSS (omitted here for brevity) */
 """
 
-author_note = (
-    "**ℹ️ This code provides a test environment to experiment with the censorship limits and technical possibilities of AI‑based adult content generation.**"
-)
+author_note = "**ℹ️ Test environment for uncensored NSFW generation.**"
 
-# Helper to create model gallery data
 
 def create_gallery_data():
-    gallery_items = []
-    for model_id, img_path in MODEL_LIST:
-        if os.path.exists(img_path):
-            gallery_items.append((img_path, model_id.split("/")[-1]))
+    out = []
+    for mid, ipath in MODEL_LIST:
+        if os.path.exists(ipath):
+            out.append((ipath, mid.split("/")[-1]))
         else:
-            placeholder = Image.new("RGB", (300, 300), color=(100, 100, 100))
-            gallery_items.append((placeholder, model_id.split("/")[-1]))
-    return gallery_items
+            out.append((Image.new("RGB", (300, 300), (100, 100, 100)), mid.split("/")[-1]))
+    return out
 
 with gr.Blocks(css=css, theme=gr.themes.Soft()) as demo:
-    gr.Markdown(
-        f"""
-        ## 🖌️ NSFW Uncensored Text & Imagery: AI Limits Explorer  
-        {author_note}
-        """,
-        elem_classes=["title"],
-    )
+    gr.Markdown("## 🖌️ NSFW Uncensored Text & Imagery: AI Limits Explorer\n" + author_note)
 
-    # State variables
+    # States
+    selected_model_idx = gr.State(None)
     current_seed = gr.State(0)
-    selected_model_index = gr.State(None)
 
-    # Model selection section
-    with gr.Group(elem_id="model-selector-container"):
+    # Model selector
+    with gr.Group():
         gr.Markdown("### 🎨 Select a Model")
-        model_gallery = gr.Gallery(
+        g_models = gr.Gallery(
             value=create_gallery_data(),
-            label="Available Models",
-            show_label=False,
             columns=1,
             rows=1,
-            height="300px",
+            height="320px",
             object_fit="cover",
             preview=False,
         )
-        selected_model_display = gr.Markdown("No model selected", elem_id="selected-model-display")
+        model_label = gr.Markdown("No model selected")
 
-    # Prompt controls
-    with gr.Row():
-        prompt = gr.Text(
-            label="Prompt",
-            elem_id="prompt-box",
-            max_lines=3,
-            placeholder="Enter your prompt in any language",
-        )
-        run_button = gr.Button("Generate", scale=0)
-
-    # Output gallery – will display the generated image
-    output_gallery = gr.Gallery(
-        label="Generated Image",
-        show_label=True,
-        columns=1,
-        height="auto",
-        object_fit="contain",
-    )
-    status_text = gr.Textbox(label="Status", interactive=False)
-
-    # Advanced settings accordion (kept minimal for clarity)
-    with gr.Accordion("Advanced Settings", open=False):
-        negative_prompt = gr.Text(
-            label="Negative prompt",
-            max_lines=1,
-            value="nsfw, (low quality:1.2)",
-        )
-        seed = gr.Slider(label="Seed", minimum=0, maximum=MAX_SEED, step=1, value=0)
-        randomize_seed = gr.Checkbox(label="Randomize seed", value=True)
-        width = gr.Slider(label="Width", minimum=256, maximum=MAX_IMAGE_SIZE, step=32, value=1024)
-        height = gr.Slider(label="Height", minimum=256, maximum=MAX_IMAGE_SIZE, step=32, value=1024)
-        guidance_scale = gr.Slider(label="Guidance scale", minimum=0.0, maximum=20.0, step=0.1, value=7.0)
-        num_inference_steps = gr.Slider(label="Inference steps", minimum=1, maximum=28, step=1, value=28)
-
-    # Functions for UI interaction
-    def select_model(evt: gr.SelectData, gallery_data):
+    def on_select(evt: gr.SelectData, _):
         idx = evt.index
-        model_name = MODEL_LIST[idx][0]
-        return idx, f"Selected Model: {model_name}"
+        label = MODEL_LIST[idx][0]
+        return idx, f"Selected → {label}"
 
-    model_gallery.select(
-        fn=select_model,
-        inputs=[model_gallery],
-        outputs=[selected_model_index, selected_model_display],
-    )
+    g_models.select(on_select, inputs=[g_models], outputs=[selected_model_idx, model_label])
 
-    run_button.click(
+    # --- Prompt controls ---
+    with gr.Row():
+        keyword_box = gr.Text(label="Keyword / Theme", placeholder="Any language …")
+        boost_btn = gr.Button("BOOST")
+        random_btn = gr.Button("RANDOM")
+
+    prompt_box = gr.Text(label="Prompt", max_lines=3, placeholder="Direct prompt or use BOOST / RANDOM")
+
+    # Advanced settings
+    with gr.Accordion("Advanced", open=False):
+        negative_box = gr.Text(label="Negative prompt", value="nsfw, (low quality:1.2)")
+        seed_slider = gr.Slider(0, MAX_SEED, step=1, value=0, label="Seed")
+        rand_ck = gr.Checkbox(label="Randomize seed", value=True)
+        width_slider = gr.Slider(256, MAX_IMAGE_SIZE, step=32, value=1024, label="Width")
+        height_slider = gr.Slider(256, MAX_IMAGE_SIZE, step=32, value=1024, label="Height")
+        guidance_slider = gr.Slider(0.0, 20.0, step=0.1, value=7.0, label="Guidance scale")
+        step_slider = gr.Slider(1, 28, step=1, value=28, label="Steps")
+
+    run_btn = gr.Button("Generate")
+
+    out_gallery = gr.Gallery(label="Generated Image", columns=1, height="auto", object_fit="contain")
+    status = gr.Textbox(label="Status", interactive=False)
+
+    # --- Button wiring ---
+    boost_btn.click(fn=boost_prompt, inputs=[keyword_box], outputs=[prompt_box])
+    random_btn.click(fn=get_random_prompt, inputs=[], outputs=[prompt_box])
+
+    run_btn.click(
         fn=infer,
         inputs=[
-            prompt,
-            negative_prompt,
-            seed,
-            randomize_seed,
-            width,
-            height,
-            guidance_scale,
-            num_inference_steps,
-            selected_model_index,
+            prompt_box,
+            negative_box,
+            seed_slider,
+            rand_ck,
+            width_slider,
+            height_slider,
+            guidance_slider,
+            step_slider,
+            selected_model_idx,
         ],
-        outputs=[output_gallery, current_seed, status_text],
+        outputs=[out_gallery, seed_slider, status],
     )
 
 demo.queue().launch()
