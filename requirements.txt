@@ -6,5 +6,3 @@ transformers
 xformers
 sentencepiece
 cohere
-
-compel
